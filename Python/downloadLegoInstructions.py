@@ -3,8 +3,14 @@ import re
 from pathlib import Path
 
 import requests
+from dotenv import load_dotenv
 
-BRICKSET_KEY = os.environ.get("BRICKSET_KEY", "3-wprQ-hS64-HRlz4")
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+BRICKSET_KEY = os.environ.get("BRICKSET_API_KEY") or os.environ.get("BRICKSET_KEY")
+if not BRICKSET_KEY:
+    raise RuntimeError("BRICKSET_API_KEY is not set. Add it to the project .env file.")
+
 API_URL = "https://brickset.com/api/v3.asmx/getInstructions2"
 
 
