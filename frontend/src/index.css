@@ -1,0 +1,16 @@
+body {
+  margin: 16px;
+  font-family: sans-serif;
+  background: white;
+  color: black;
+}
+
+input {
+  margin-right: 8px;
+}
+
+iframe {
+  display: block;
+  margin-top: 16px;
+  border: 1px solid #ccc;
+}

@@ -1,0 +1,52 @@
+import { useState } from "react";
+
+export default function App() {
+  const [setId, setSetId] = useState("");
+  const [pdfs, setPdfs] = useState([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError("");
+    setPdfs([]);
+    setLoading(true);
+
+    try {
+      const response = await fetch("/api/instructions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ setId }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.error || "Failed to download instructions");
+      }
+      setPdfs(data.pdfs);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div>
+      <form onSubmit={handleSubmit}>
+        <input
+          type="text"
+          value={setId}
+          onChange={(event) => setSetId(event.target.value)}
+          placeholder="LEGO set ID"
+          required
+        />
+        <button type="submit">Load instructions</button>
+      </form>
+      {loading && <p>Downloading instructions...</p>}
+      {error && <p>{error}</p>}
+      {pdfs.map((src) => (
+        <iframe key={src} src={src} title={src} width="100%" height="900" />
+      ))}
+    </div>
+  );
+}
