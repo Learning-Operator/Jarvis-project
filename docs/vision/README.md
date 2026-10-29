@@ -10,6 +10,15 @@ python3 -m jarvis_vision.eval examples/eval/cases.jsonl
 
 Optional: `pip install jsonschema` to also validate outputs against `schemas/` in the tests.
 
+Check pieces against a build step from the command line (no code needed):
+
+```bash
+python3 -m jarvis_vision.check examples/builds/tiny_tower.json examples/pieces/step2_wrong_color.json --step 2
+```
+
+`PIECES.json` is a list of pieces (`piece_type`, `color`, `x`, `y`; optional `layer`, `rotation`,
+`confidence`). Add `--hand` to simulate a hand in the frame.
+
 Minimal use:
 
 ```python
