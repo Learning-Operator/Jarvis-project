@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/verification_result.schema.json",
+  "title": "VerificationResult",
+  "description": "What the monitoring layer tells the guidance agent about the current step. The vision module sends typed errors, not user-facing wording; the guidance agent decides how to phrase corrections.",
+  "type": "object",
+  "required": ["schema_version", "build_id", "step", "status", "confidence", "timestamp", "errors", "pending"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "string"},
+    "build_id": {"type": "string"},
+    "step": {"type": "integer", "minimum": 1},
+    "status": {
+      "type": "string",
+      "enum": ["correct", "in_progress", "incorrect", "uncertain"],
+      "description": "correct: step done. in_progress: no mistakes, pieces still to place. incorrect: mistake(s) in 'errors'. uncertain: cannot tell, see 'reason'."
+    },
+    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+    "timestamp": {"type": "number"},
+    "reason": {"type": ["string", "null"], "examples": ["hand_in_frame", "low_confidence_detection"]},
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["error_type", "expected", "observed", "confidence", "detail"],
+        "additionalProperties": false,
+        "properties": {
+          "error_type": {
+            "type": "string",
+            "enum": ["missing_piece", "extra_piece", "wrong_color", "wrong_piece", "wrong_position", "wrong_orientation"]
+          },
+          "expected": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/piece"}, {"type": "null"}]},
+          "observed": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/piece"}, {"type": "null"}]},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+          "detail": {"type": ["string", "null"], "examples": ["belongs_to_step_3"]}
+        }
+      }
+    },
+    "pending": {
+      "type": "array",
+      "items": {"$ref": "scene_state.schema.json#/$defs/piece"},
+      "description": "Pieces of the current step that are not placed yet (not a mistake)."
+    }
+  }
+}

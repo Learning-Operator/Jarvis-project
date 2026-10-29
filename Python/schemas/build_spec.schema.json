@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/build_spec.schema.json",
+  "title": "BuildSpec",
+  "description": "Ground truth for a build: ordered steps, each adding pieces. The verifier diffs observed scenes against this. Owner/format to be agreed with the team.",
+  "type": "object",
+  "required": ["schema_version", "build_id", "name", "steps"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "string"},
+    "build_id": {"type": "string"},
+    "name": {"type": "string"},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["index", "instruction", "adds"],
+        "additionalProperties": false,
+        "properties": {
+          "index": {"type": "integer", "minimum": 1},
+          "instruction": {"type": "string"},
+          "adds": {"type": "array", "minItems": 1, "items": {"$ref": "scene_state.schema.json#/$defs/piece"}}
+        }
+      }
+    }
+  }
+}
