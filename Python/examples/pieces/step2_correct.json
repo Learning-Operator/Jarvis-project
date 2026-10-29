@@ -1,0 +1,4 @@
+[
+  {"piece_type": "brick_2x4", "color": "red",  "x": 0, "y": 0, "layer": 0, "rotation": 0},
+  {"piece_type": "brick_2x4", "color": "blue", "x": 0, "y": 0, "layer": 1, "rotation": 90}
+]

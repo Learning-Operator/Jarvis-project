@@ -1,0 +1,46 @@
+import contextlib
+import io
+import unittest
+from pathlib import Path
+
+from jarvis_vision.check import main
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = str(ROOT / "examples/builds/tiny_tower.json")
+
+
+def run(pieces_file, *extra):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = main([BUILD, str(ROOT / "examples/pieces" / pieces_file), *extra])
+    return code, out.getvalue()
+
+
+class CheckCliTests(unittest.TestCase):
+    def test_correct(self):
+        code, text = run("step2_correct.json", "--step", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("CORRECT", text)
+
+    def test_wrong_color_is_explained(self):
+        code, text = run("step2_wrong_color.json", "--step", "2")
+        self.assertEqual(code, 0)
+        self.assertIn("INCORRECT", text)
+        self.assertIn("expected blue but found green", text)
+
+    def test_partial_step_is_in_progress(self):
+        code, text = run("step2_correct.json", "--step", "3")
+        self.assertIn("IN PROGRESS", text)
+        self.assertIn("yellow brick_2x2", text)
+
+    def test_hand_is_uncertain(self):
+        _, text = run("step2_correct.json", "--step", "2", "--hand")
+        self.assertIn("UNCERTAIN", text)
+
+    def test_bad_step_returns_error_code(self):
+        code, _ = run("step2_correct.json", "--step", "9")
+        self.assertEqual(code, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
