@@ -1,82 +1,98 @@
 """Deterministic step verification: diff the observed scene against the build spec.
 
-Design choice: verification is NOT a vision-model opinion. Perception turns
+Design choice: verification is NOT a vision model's opinion. Perception turns
 pixels into a structured scene; this module compares that structure to the
 expected structure. That makes mistakes explainable (typed errors), cheap to
 run every frame, and unit-testable without any images.
+
+The comparison is domain-neutral. What "same place" and "same orientation" mean
+comes from the build's Domain (see domains.py).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Callable, List, Optional, Tuple
 
+from .domains import Domain, get_domain
 from .models import (
     BuildSpec,
+    Entity,
+    EntityError,
     ErrorType,
-    Piece,
-    PieceError,
     SceneState,
     Status,
     VerificationResult,
-    rotation_equivalent,
 )
 
 
 @dataclass
 class VerifierConfig:
-    # Observations below this confidence are treated as "maybe a piece", not a piece.
-    min_piece_confidence: float = 0.5
+    # Observations below this confidence are treated as "maybe something", not a detection.
+    min_entity_confidence: float = 0.5
     # Mistakes backed by observations below this confidence downgrade to UNCERTAIN.
     uncertain_below: float = 0.65
 
 
-def _dist(a: Piece, b: Piece) -> int:
-    return abs(a.x - b.x) + abs(a.y - b.y) + 2 * abs(a.layer - b.layer)
+Predicate = Callable[[Entity, Entity], bool]
 
 
-def _same_pos(a: Piece, b: Piece) -> bool:
-    return a.position == b.position
+def _differing_attributes(e: Entity, o: Entity) -> List[str]:
+    names = set(e.attributes) | set(o.attributes)
+    return sorted(n for n in names if e.attributes.get(n) != o.attributes.get(n))
 
 
-def _exact(e: Piece, o: Piece) -> bool:
-    return (
-        e.piece_type == o.piece_type
-        and e.color == o.color
-        and _same_pos(e, o)
-        and rotation_equivalent(e.piece_type, e.rotation, o.rotation)
-    )
+def _rules(dom: Domain) -> Tuple[Predicate, List[Tuple[Predicate, ErrorType]]]:
+    """Build the matching predicates for a domain: exact first, then near-misses."""
 
+    def same_kind_attrs(e: Entity, o: Entity) -> bool:
+        return e.kind == o.kind and e.attributes == o.attributes
 
-def _wrong_orientation(e: Piece, o: Piece) -> bool:
-    return (
-        e.piece_type == o.piece_type
-        and e.color == o.color
-        and _same_pos(e, o)
-        and not rotation_equivalent(e.piece_type, e.rotation, o.rotation)
-    )
+    def exact(e: Entity, o: Entity) -> bool:
+        return (
+            same_kind_attrs(e, o)
+            and dom.same_location(e.location, o.location)
+            and dom.orientation_equivalent(e.kind, e.orientation, o.orientation)
+        )
 
+    def wrong_orientation(e: Entity, o: Entity) -> bool:
+        return (
+            same_kind_attrs(e, o)
+            and dom.same_location(e.location, o.location)
+            and not dom.orientation_equivalent(e.kind, e.orientation, o.orientation)
+        )
 
-def _wrong_color(e: Piece, o: Piece) -> bool:
-    return e.piece_type == o.piece_type and e.color != o.color and _same_pos(e, o)
+    def wrong_attribute(e: Entity, o: Entity) -> bool:
+        return (
+            e.kind == o.kind
+            and dom.same_location(e.location, o.location)
+            and e.attributes != o.attributes
+        )
 
+    def wrong_kind(e: Entity, o: Entity) -> bool:
+        return e.kind != o.kind and dom.same_location(e.location, o.location)
 
-def _wrong_piece(e: Piece, o: Piece) -> bool:
-    return e.piece_type != o.piece_type and _same_pos(e, o)
+    def wrong_location(e: Entity, o: Entity) -> bool:
+        return same_kind_attrs(e, o) and not dom.same_location(e.location, o.location)
 
-
-def _wrong_position(e: Piece, o: Piece) -> bool:
-    return e.piece_type == o.piece_type and e.color == o.color and not _same_pos(e, o)
-
-
-Predicate = Callable[[Piece, Piece], bool]
+    return exact, [
+        (wrong_orientation, ErrorType.WRONG_ORIENTATION),
+        (wrong_attribute, ErrorType.WRONG_ATTRIBUTE),
+        (wrong_kind, ErrorType.WRONG_KIND),
+        (wrong_location, ErrorType.WRONG_LOCATION),
+    ]
 
 
 def _pair_up(
-    exp: List[Piece], obs: List[Piece], rem_e: List[int], rem_o: List[int], pred: Predicate
+    dom: Domain,
+    exp: List[Entity],
+    obs: List[Entity],
+    rem_e: List[int],
+    rem_o: List[int],
+    pred: Predicate,
 ) -> Tuple[List[Tuple[int, int]], List[int], List[int]]:
-    """Greedy nearest-first pairing of remaining expected/observed pieces."""
+    """Greedy nearest-first pairing of remaining expected/observed entities."""
     cands = [
-        (_dist(exp[i], obs[j]), i, j)
+        (dom.distance(exp[i].location, obs[j].location), i, j)
         for i in rem_e
         for j in rem_o
         if pred(exp[i], obs[j])
@@ -105,81 +121,78 @@ def verify(
 ) -> VerificationResult:
     """Verify ``scene`` against ``step`` of ``build``.
 
-    Semantics: "is the table consistent with step N being done or underway?"
-      * pieces of step N that are simply not placed yet -> ``pending`` (not a mistake)
-      * anything else that differs from the spec -> a typed ``PieceError``
+    Semantics: "is the world consistent with step N being done or underway?"
+      * entities of step N that are simply not there yet -> ``pending`` (not a mistake)
+      * anything else that differs from the spec -> a typed ``EntityError``
+
+    Raises ValueError if the scene and build are from different domains.
     """
     cfg = config or VerifierConfig()
+    dom = get_domain(build.domain)
+    if scene.domain != build.domain:
+        raise ValueError(
+            f"scene domain {scene.domain!r} does not match build domain {build.domain!r}"
+        )
     ts = scene.timestamp
 
-    if scene.hand_present:
+    def result(status: Status, confidence: float, **kw) -> VerificationResult:
         return VerificationResult(
-            build_id=build.build_id, step=step, status=Status.UNCERTAIN,
-            confidence=0.0, timestamp=ts, reason="hand_in_frame",
+            build_id=build.build_id, step=step, status=status, confidence=confidence,
+            timestamp=ts, domain=build.domain, **kw,
         )
 
+    if scene.hand_present:
+        return result(Status.UNCERTAIN, 0.0, reason="hand_in_frame")
+
     exp = build.expected_through(step)
-    new_in_step = {id(p) for p in build.adds_in(step)}
-    obs = [p for p in scene.pieces if p.confidence >= cfg.min_piece_confidence]
-    weak = [p for p in scene.pieces if p.confidence < cfg.min_piece_confidence]
+    new_in_step = {id(e) for e in build.adds_in(step)}
+    obs = [e for e in scene.entities if e.confidence >= cfg.min_entity_confidence]
+    weak = [e for e in scene.entities if e.confidence < cfg.min_entity_confidence]
 
     rem_e = list(range(len(exp)))
     rem_o = list(range(len(obs)))
-    errors: List[PieceError] = []
+    errors: List[EntityError] = []
     matched_conf: List[float] = []
 
-    exact, rem_e, rem_o = _pair_up(exp, obs, rem_e, rem_o, _exact)
-    matched_conf += [obs[j].confidence for _, j in exact]
+    exact, near_misses = _rules(dom)
+    pairs, rem_e, rem_o = _pair_up(dom, exp, obs, rem_e, rem_o, exact)
+    matched_conf += [obs[j].confidence for _, j in pairs]
 
-    for pred, etype in (
-        (_wrong_orientation, ErrorType.WRONG_ORIENTATION),
-        (_wrong_color, ErrorType.WRONG_COLOR),
-        (_wrong_piece, ErrorType.WRONG_PIECE),
-        (_wrong_position, ErrorType.WRONG_POSITION),
-    ):
-        pairs, rem_e, rem_o = _pair_up(exp, obs, rem_e, rem_o, pred)
+    for pred, etype in near_misses:
+        pairs, rem_e, rem_o = _pair_up(dom, exp, obs, rem_e, rem_o, pred)
         for i, j in pairs:
-            errors.append(PieceError(etype, exp[i], obs[j], obs[j].confidence))
+            detail = ",".join(_differing_attributes(exp[i], obs[j])) if etype == ErrorType.WRONG_ATTRIBUTE else None
+            errors.append(EntityError(etype, exp[i], obs[j], obs[j].confidence, detail))
 
-    pending: List[Piece] = []
+    pending: List[Entity] = []
     for i in rem_e:
         if id(exp[i]) in new_in_step:
-            pending.append(exp[i])          # simply not placed yet
+            pending.append(exp[i])          # simply not there yet
         else:
-            errors.append(PieceError(ErrorType.MISSING_PIECE, exp[i], None, 1.0))
+            errors.append(EntityError(ErrorType.MISSING_ITEM, exp[i], None, 1.0))
 
     later = build.adds_after(step)
     for j in rem_o:
         detail = None
-        for k, p in later:
-            if _exact(p, obs[j]):
+        for k, e in later:
+            if exact(e, obs[j]):
                 detail = f"belongs_to_step_{k}"
                 break
-        errors.append(PieceError(ErrorType.EXTRA_PIECE, None, obs[j], obs[j].confidence, detail))
+        errors.append(EntityError(ErrorType.EXTRA_ITEM, None, obs[j], obs[j].confidence, detail))
 
-    # ---- decide status ----
     if errors:
-        weak_positions = {w.position for w in weak}
         ambiguous = any(
-            e.expected is not None and e.expected.position in weak_positions for e in errors
+            err.expected is not None
+            and any(dom.same_location(err.expected.location, w.location) for w in weak)
+            for err in errors
         )
-        low_conf = any(e.confidence < cfg.uncertain_below for e in errors)
+        low_conf = any(err.confidence < cfg.uncertain_below for err in errors)
+        conf = min(err.confidence for err in errors)
         if ambiguous or low_conf:
-            return VerificationResult(
-                build_id=build.build_id, step=step, status=Status.UNCERTAIN,
-                confidence=min(e.confidence for e in errors), timestamp=ts,
-                errors=errors, pending=pending,
-                reason="low_confidence_detection",
-            )
-        return VerificationResult(
-            build_id=build.build_id, step=step, status=Status.INCORRECT,
-            confidence=min(e.confidence for e in errors), timestamp=ts,
-            errors=errors, pending=pending,
-        )
+            return result(Status.UNCERTAIN, conf, errors=errors, pending=pending,
+                          reason="low_confidence_detection")
+        return result(Status.INCORRECT, conf, errors=errors, pending=pending)
 
     conf = min(matched_conf) if matched_conf else 1.0
     status = Status.IN_PROGRESS if pending else Status.CORRECT
-    return VerificationResult(
-        build_id=build.build_id, step=step, status=status,
-        confidence=conf, timestamp=ts, pending=pending,
-    )
+    return result(status, conf, pending=pending)

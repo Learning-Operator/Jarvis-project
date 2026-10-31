@@ -29,7 +29,7 @@ class ApiTests(unittest.TestCase):
         r = self.post({"build_id": "tiny_tower", "step": 1, "scene": {"timestamp": 0, "pieces": [wrong]}})
         body = r.get_json()
         self.assertEqual(body["status"], "incorrect")
-        self.assertEqual(body["errors"][0]["error_type"], "wrong_color")
+        self.assertEqual(body["errors"][0]["error_type"], "wrong_attribute")
 
     def test_bad_requests(self):
         scene = {"timestamp": 0, "pieces": []}

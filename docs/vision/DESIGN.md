@@ -1,118 +1,142 @@
-# JARVIS Vision: Design (v0.1, proposal)
+# JARVIS Vision: Design (v0.2, proposal)
 
 Scope: **computer vision and scene understanding**, and **live monitoring, evaluation and correction**.
-Everything here is a proposal for the team to challenge. The code in `jarvis_vision/` implements the
-parts that don't need cameras or models yet, so the interfaces can be agreed on and tested early.
+JARVIS must work for many hands-on tasks, not only LEGO. LEGO is the first task, so the design keeps a
+**domain-neutral core** and puts everything task-specific behind small adapters.
+Everything here is a proposal for the team to challenge.
 
 ## 1. Direction (the decisions)
 
 1. **Contract first.** The vision module talks to the rest of JARVIS through three JSON documents
-   (`schemas/`): `BuildSpec` (ground truth, per build), `SceneState` (what the camera sees) and
-   `VerificationResult` (what we tell the guidance agent). Agreeing on these unblocks every teammate
-   before any model exists.
-2. **Perception and verification are separate.** Detectors turn pixels into a `SceneState`.
-   The verifier then *diffs* that structure against the `BuildSpec`. It is not a vision model's
-   opinion of "does this look right". Reasons: mistakes become typed and explainable, it is cheap
-   enough to run every frame, it is unit-testable without images, and it cannot hallucinate "looks fine".
-3. **Detectors are swappable behind one interface** (`Detector.detect(frame) -> SceneState`).
-   Start with whatever gets an end-to-end loop working (a VLM API or classical color/blob detection),
-   collect data, then train a fast local detector. A likely end state is hybrid: local detector for
-   continuous monitoring, VLM only for ambiguous frames.
-4. **Four statuses, not two.** `correct`, `in_progress`, `incorrect`, `uncertain`.
-   `in_progress` matters: while a user is still building a step, missing pieces are expected and must
-   not be flagged. `uncertain` is first class (hand in frame, low confidence) so we stay quiet
-   instead of crying wolf.
-5. **Debounce before speaking.** A status is published only after N consecutive agreeing frames;
-   uncertain frames neither advance nor reset the count. The pipeline emits *events on change*.
-6. **We emit typed errors, not sentences.** The guidance agent owns wording and tone and decides
-   whether to interrupt. We say what is wrong, where, and how sure we are.
-7. **Evaluation is a deliverable.** Labeled cases plus metrics (catch rate, false alarm rate, error
-   type accuracy, later latency) exist before any model tuning, so every change is measurable.
-8. **Proposed (not yet built): fixed camera + fiducial markers on the baseplate** (e.g. ArUco) to map
-   pixels to the stud grid. This turns a hard 3D problem into a mostly 2D one with known scale.
+   (`schemas/`): `BuildSpec` (ground truth), `SceneState` (what the camera sees) and `VerificationResult`
+   (what we tell the guidance agent). Agreeing on these unblocks every teammate before any model exists.
+2. **A domain-neutral core.** Everything is an **entity**: a `kind`, free-form `attributes`, a `location`
+   and an optional `orientation`. A `Domain` (see `domains.py`) says what "same place" and "same
+   orientation" mean. LEGO is one domain; the toy breadboard example (`examples/builds/led_circuit.json`)
+   runs through the same verifier unchanged. A new task adds a Domain plus adapters, not new core code.
+3. **Perception and verification are separate.** Detectors turn pixels into a `SceneState`; the verifier
+   *diffs* that structure against the `BuildSpec`. It is not a vision model's opinion of "does this look
+   right". Research supports this: general vision-language models are weak at fine-grained assembly
+   state (best F1 about 41% in LEGO Co-builder; about half the questions right in LEGO-Puzzles, vs over
+   90% for people). Use them for conversation and coarse open-ended checks, not as the judge.
+4. **State-aware perception.** The best-supported detector design (StateYOLO, ISMAR 2023) treats a task as
+   a graph of states and tells the detector the previous state, so it only has to separate the current
+   state from its neighbours. It confirms results by voting over about a second of frames. Our verifier
+   plus debouncer follow the same idea. Known gap: mistakes outside the graph, which we handle with typed
+   errors rather than by listing every wrong state.
+5. **Ground truth comes from machine-readable sources where they exist.** For LEGO, LDraw / BrickLink
+   Studio files carry explicit steps and part positions (LDraw's Official Model Repository, CC BY 4.0).
+   Turning instruction-manual PDFs into plans is a research problem in its own right (MEPNet reached
+   roughly 83-97% per-component accuracy, with 3D models and camera parameters as inputs).
+6. **Four statuses, not two.** `correct`, `in_progress`, `incorrect`, `uncertain`. `in_progress` matters:
+   while a user is still working on a step, missing items are expected and must not be flagged.
+   `uncertain` is first class (hand in frame, low confidence) so we stay quiet instead of crying wolf.
+7. **Debounce before speaking.** A status is published only after N consecutive agreeing frames; uncertain
+   frames neither advance nor reset the count. The pipeline emits *events on change*.
+8. **We emit typed errors, not sentences.** The guidance agent owns wording and tone and decides whether
+   to interrupt.
+9. **Evaluation is a deliverable.** Labeled cases plus metrics (catch rate, false-alarm rate, error-type
+   accuracy, later latency) exist before any model tuning, and must be run on real photos.
 
 ## 2. Data flow
 
 ```
+build file (LDraw / Studio / recipe / manual)  --adapter-->  BuildSpec  (once per task)
+
 camera frame
-   │
-   ▼
-Detector (pluggable: VLM / classical / YOLO)     -> SceneState (JSON)
-   │
-   ▼
-verify(scene, BuildSpec, current_step)           -> VerificationResult (per frame)
-   │
-   ▼
-StatusDebouncer (N consecutive frames)           -> event only when stable status changes
-   │
-   ▼
-MonitorPipeline: advances to next step on a stable `correct`
-   │
-   ▼
-Guidance agent (teammate)  <- typed errors, pending pieces, confidence
+   |
+   v
+Detector (domain-specific: trained detector, VLM for coarse checks)  -> SceneState (JSON)
+   |
+   v
+verify(scene, BuildSpec, current_step) using the Domain's rules      -> VerificationResult
+   |
+   v
+StatusDebouncer (N consecutive frames)                               -> event only when state changes
+   |
+   v
+MonitorPipeline: advances to the next step on a stable `correct`
+   |
+   v
+Guidance agent (teammate)  <- typed errors, pending items, confidence
 ```
 
 ## 3. Conventions
 
-- **Grid:** `x`, `y` = stud coordinates of a piece's anchor stud (minimum corner at rotation 0) on the
-  baseplate; `layer` 0 is on the baseplate. `rotation` in degrees, multiples of 90.
-- **Symmetry:** 2x2 looks identical at every 90 degrees, 2x4 at 180. Handled in `rotation_equivalent`.
-- **Piece types** are strings like `brick_2x4`; the naming scheme needs team agreement.
+- **Entity:** `kind`, `attributes` (compared for equality), `location` (tuple, meaning defined by the
+  domain), `orientation` (degrees, or null if it does not matter), `confidence`.
+- **LEGO domain:** `kind` like `brick_2x4`; `attributes` = `{"color": ...}`; `location` = `[x, y, layer]`
+  where x, y are the stud coordinates of the anchor stud (lowest x, lowest y) and layer is the height of
+  the part's bottom above the baseplate **in plate units** (a brick is 3, so a brick stacked on a brick is
+  layer 3); `orientation` = rotation in degrees, a multiple of 90, where 0 means the longer side runs
+  along x. 2x2 looks identical at every 90 degrees and 2x4 at 180 (`rotation_equivalent`).
+- **Schema versions:** 0.2.0 is current. Schema 0.1 LEGO shorthand (`piece_type`, `color`, `x`, `y`,
+  `layer`, `rotation`, and a `pieces` list) is still read as LEGO.
 
 ## 4. Error taxonomy
 
 | error_type | meaning |
 |---|---|
-| `wrong_orientation` | right piece, right place, wrong rotation |
-| `wrong_color` | right piece type and place, wrong color |
-| `wrong_piece` | right place, different piece type |
-| `wrong_position` | right piece, wrong place |
-| `missing_piece` | a piece from an *earlier* step is gone |
-| `extra_piece` | piece not expected now; `detail: belongs_to_step_k` if it is from a later step |
+| `wrong_orientation` | right item, right place, wrong orientation |
+| `wrong_attribute` | right kind of item and place, an attribute differs; `detail` names it (e.g. `color`, `value`) |
+| `wrong_kind` | right place, different kind of item |
+| `wrong_location` | right item, wrong place |
+| `missing_item` | an item from an *earlier* step is gone |
+| `extra_item` | item not expected now; `detail: belongs_to_step_k` if it is from a later step |
 
-Pieces of the *current* step that are not placed yet are reported in `pending`, not as errors.
+Items of the *current* step that are not there yet are reported in `pending`, not as errors.
 
 ## 5. Fit with the rest of the repo
 
-Today's repo: a Flask backend in `Python/` (`server.py`, `downloadLegoInstructions.py`) and a
-React/Vite frontend in `frontend/` that downloads a LEGO set's instruction PDFs from Brickset.
-The vision module lives in `Python/jarvis_vision/` so `server.py` can import it directly.
-
-- **HTTP:** `jarvis_vision/api.py` is an optional Flask blueprint, `POST /api/vision/verify`.
-  Enable with `from jarvis_vision.api import vision_bp` + `app.register_blueprint(vision_bp)`
-  in `server.py`. The frontend's Vite proxy already forwards `/api` to Flask.
-- **Ground truth gap (important):** the instruction PDFs the app downloads are images. A
-  `BuildSpec` (which pieces, where, in which step) has to be *derived* from them. That conversion is
-  the biggest open problem between "we have instructions" and "we can verify a build", and it needs an
-  owner. Options: a vision-language model reading each instruction page into a `BuildSpec` (reviewed by
-  a human for the first builds), or hand-authored specs for a few small sets while the converter is built.
-  `examples/builds/tiny_tower.json` is hand-written and only shows the target format.
+Backend: Flask in `Python/` (`server.py`, `downloadLegoInstructions.py`). Frontend: React/Vite in
+`frontend/`, which proxies `/api` to Flask. The vision module lives in `Python/jarvis_vision/`.
+`jarvis_vision/api.py` is an optional blueprint, `POST /api/vision/verify`; enable it with
+`from jarvis_vision.api import vision_bp` + `app.register_blueprint(vision_bp)` in `server.py`.
 
 ## 6. What exists today vs. what does not
 
-Implemented and tested (stdlib only, Flask for the optional API): schemas, data models, verifier,
-debouncer, pipeline, replay detector, evaluation harness, HTTP blueprint, a tiny example build and
-19 hand-labeled eval cases.
+Implemented and tested (stdlib only; Flask for the optional API): schemas, domain-neutral data models,
+domain layer (generic + LEGO), verifier, debouncer, pipeline, replay detector, evaluation harness, HTTP
+blueprint, command-line check tool, an LDraw-to-`BuildSpec` converter (upright, axis-aligned parts from a table of
+common bricks, plates and tiles; sub-models expanded in place), a LEGO example build, a non-LEGO toy example, 19 hand-labeled eval cases.
 
-**Not implemented:** any real detector, camera capture, pixel-to-grid calibration, hand detection,
-real data. The eval cases are synthetic scenes; they test verification logic, not perception.
+**Not implemented:** any real detector, camera capture, hand detection, calibration, real data.
+
+**Unverified assumptions in the LDraw converter:** the official library spec confirms up is -y and that
+parts with studs have their origin at the top of the body, centered on the studs. The stud size (20 LDU),
+heights (brick 24, plate 8) and that a rectangular brick's long side runs along x come from the standard
+LDraw conventions but were not re-checked against a real model file. Run the converter on a real model
+before trusting it, and compare a few positions by hand. The eval cases are synthetic scenes; they test
+verification logic, not perception.
 
 ## 7. Roadmap
 
-| Milestone | Outcome |
+| Step | Outcome |
 |---|---|
-| M0 (this PR) | Contracts, verifier, eval harness, tests |
-| M1 | Team signs off on schemas and step format; one real Brickset set converted to a `BuildSpec` |
-| M2 | Data capture: photos of every step of one real build, correct and deliberately wrong |
-| M3 | First real detector (baseline) emitting `SceneState`; end-to-end demo on a webcam |
-| M4 | Calibration (fiducials), hand detection, tuned thresholds on real data |
-| M5 | Latency work, local fine-tuned detector, second task beyond LEGO |
+| 1 (done) | Domain-neutral contract (entities, domains), schema 0.2 |
+| 2 (done, needs a real-file check) | LEGO ground-truth adapter: LDraw file -> `BuildSpec` (`jarvis_vision/ldraw.py`) |
+| 3 | Data pipeline: capture protocol, synthetic renders from the same files, labeling tool |
+| 4 | Baselines on real photos (vision-language model vs. trained detector), scored by the eval harness |
+| 5 | State-aware detector with hands and occlusion in the training data |
+| 6 | Live loop: camera input, smoothing, step advance, latency, hand-off to the main model |
+| 7 | Second domain (non-LEGO) with its own adapters, to find what the core still gets wrong |
+| 8 | Evaluation on real data throughout |
 
 ## 8. Open questions for the team
 
-1. Who owns turning instruction PDFs into a `BuildSpec`, and which set do we start with?
+1. Which build do we target first, and do we have it as an LDraw file (.ldr / .mpd)?
 2. Camera hardware, mounting and latency target?
 3. Hosted model APIs vs. local models vs. hybrid (cost, offline use, privacy)?
 4. How should the guidance agent consume results: function call, queue, HTTP, shared state?
-5. Is the piece vocabulary (types, colors) a fixed set from the start?
-6. Tuning defaults to revisit with real data: `min_piece_confidence=0.5`, `uncertain_below=0.65`, debounce 3 frames.
+5. Who owns each domain adapter as new tasks are added?
+6. Defaults to revisit with real data: `min_entity_confidence=0.5`, `uncertain_below=0.65`, debounce 3 frames.
+
+## Sources
+
+- LEGO Co-builder (VLMs on assembly state): https://arxiv.org/abs/2507.05515
+- LEGO-Puzzles (MLLM spatial reasoning): https://huggingface.co/papers/2503.19990
+- State-Aware Configuration Detection (ISMAR 2023): https://immersive-technology-lab.github.io/projects/stateawareconfigdetection/assets/ismar23_stanescu.pdf
+- MEPNet (manual to machine plan): https://arxiv.org/pdf/2207.12572
+- PREGO (online procedural mistake detection): https://openaccess.thecvf.com/content/CVPR2024/html/Flaborea_PREGO_Online_Mistake_Detection_in_PRocedural_EGOcentric_Videos_CVPR_2024_paper.html
+- LDraw Official Model Repository: https://www.ldraw.org/article/593
+- LDraw library requirements (origin, up = -y): https://library.ldraw.org/documentation/3

@@ -4,16 +4,17 @@
   "title": "VerificationResult",
   "description": "What the monitoring layer tells the guidance agent about the current step. The vision module sends typed errors, not user-facing wording; the guidance agent decides how to phrase corrections.",
   "type": "object",
-  "required": ["schema_version", "build_id", "step", "status", "confidence", "timestamp", "errors", "pending"],
+  "required": ["schema_version", "domain", "build_id", "step", "status", "confidence", "timestamp", "errors", "pending"],
   "additionalProperties": false,
   "properties": {
     "schema_version": {"type": "string"},
+    "domain": {"type": "string"},
     "build_id": {"type": "string"},
     "step": {"type": "integer", "minimum": 1},
     "status": {
       "type": "string",
       "enum": ["correct", "in_progress", "incorrect", "uncertain"],
-      "description": "correct: step done. in_progress: no mistakes, pieces still to place. incorrect: mistake(s) in 'errors'. uncertain: cannot tell, see 'reason'."
+      "description": "correct: step done. in_progress: no mistakes, items still to place. incorrect: mistake(s) in 'errors'. uncertain: cannot tell, see 'reason'."
     },
     "confidence": {"type": "number", "minimum": 0, "maximum": 1},
     "timestamp": {"type": "number"},
@@ -27,19 +28,23 @@
         "properties": {
           "error_type": {
             "type": "string",
-            "enum": ["missing_piece", "extra_piece", "wrong_color", "wrong_piece", "wrong_position", "wrong_orientation"]
+            "enum": ["missing_item", "extra_item", "wrong_attribute", "wrong_kind", "wrong_location", "wrong_orientation"]
           },
-          "expected": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/piece"}, {"type": "null"}]},
-          "observed": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/piece"}, {"type": "null"}]},
+          "expected": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/entity"}, {"type": "null"}]},
+          "observed": {"anyOf": [{"$ref": "scene_state.schema.json#/$defs/entity"}, {"type": "null"}]},
           "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-          "detail": {"type": ["string", "null"], "examples": ["belongs_to_step_3"]}
+          "detail": {
+            "type": ["string", "null"],
+            "description": "wrong_attribute: comma-separated attribute names that differ (e.g. 'color'). extra_item: 'belongs_to_step_<k>' if it matches a later step.",
+            "examples": ["color", "belongs_to_step_3"]
+          }
         }
       }
     },
     "pending": {
       "type": "array",
-      "items": {"$ref": "scene_state.schema.json#/$defs/piece"},
-      "description": "Pieces of the current step that are not placed yet (not a mistake)."
+      "items": {"$ref": "scene_state.schema.json#/$defs/entity"},
+      "description": "Entities of the current step that are not there yet (not a mistake)."
     }
   }
 }

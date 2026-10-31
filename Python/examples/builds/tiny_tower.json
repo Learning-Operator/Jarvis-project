@@ -1,5 +1,6 @@
 {
-  "schema_version": "0.1.0",
+  "schema_version": "0.2.0",
+  "domain": "lego",
   "build_id": "tiny_tower",
   "name": "Tiny three-brick tower",
   "steps": [
@@ -7,21 +8,57 @@
       "index": 1,
       "instruction": "Place the red 2x4 brick flat on the baseplate at the corner.",
       "adds": [
-        {"piece_type": "brick_2x4", "color": "red", "x": 0, "y": 0, "layer": 0, "rotation": 0}
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "red"
+          },
+          "location": [
+            0,
+            0,
+            0
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
       ]
     },
     {
       "index": 2,
       "instruction": "Place the blue 2x4 brick on top, turned 90 degrees (crossing the red one).",
       "adds": [
-        {"piece_type": "brick_2x4", "color": "blue", "x": 0, "y": 0, "layer": 1, "rotation": 90}
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "blue"
+          },
+          "location": [
+            0,
+            0,
+            3
+          ],
+          "orientation": 90,
+          "confidence": 1.0
+        }
       ]
     },
     {
       "index": 3,
       "instruction": "Press the yellow 2x2 brick onto the top corner.",
       "adds": [
-        {"piece_type": "brick_2x2", "color": "yellow", "x": 0, "y": 0, "layer": 2, "rotation": 0}
+        {
+          "kind": "brick_2x2",
+          "attributes": {
+            "color": "yellow"
+          },
+          "location": [
+            0,
+            0,
+            6
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
       ]
     }
   ]

@@ -1,0 +1,4 @@
+[
+  {"kind": "resistor", "attributes": {"value": "220ohm"}, "location": [5, 3], "orientation": 0},
+  {"kind": "led", "attributes": {"color": "red", "anode": "left"}, "location": [5, 10]}
+]

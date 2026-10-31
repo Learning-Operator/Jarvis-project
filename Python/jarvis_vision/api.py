@@ -62,4 +62,8 @@ def verify_step():
 
     if not any(s.index == step for s in build.steps):
         return _error(f"build has no step {step}", 400)
-    return jsonify(verify(scene, build, step).to_dict())
+    try:
+        result = verify(scene, build, step)
+    except ValueError as exc:  # e.g. scene and build are from different domains
+        return _error(str(exc), 400)
+    return jsonify(result.to_dict())
