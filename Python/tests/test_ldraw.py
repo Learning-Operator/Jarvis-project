@@ -165,9 +165,17 @@ class RefusalTests(unittest.TestCase):
         b = convert_ldraw(text, ignore_parts=["3811"])
         self.assertEqual(len(b.steps[0].adds), 1)
 
+    def test_model_on_a_half_stud_shifted_grid_is_not_off_grid(self):
+        warnings = []
+        b = convert_ldraw("\n".join([
+            "0 t", part(4, 30, -24, 20, "3003.dat"), part(1, 70, -24, 20, "3003.dat"),
+        ]), warnings=warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual(sorted(e.location[0] for e in b.steps[0].adds), [0, 2])
+
     def test_off_grid_position_warns_instead_of_failing(self):
         warnings = []
-        convert_ldraw("0 t\n" + part(4, 30, -24, 20, "3003.dat"), warnings=warnings)
+        convert_ldraw("\n".join(["0 t", part(4, 20, -24, 20, "3003.dat"), part(4, 100, -24, 20, "3003.dat"), part(4, 150, -24, 20, "3003.dat")]), warnings=warnings)
         self.assertTrue(any("not on the stud/plate grid" in w for w in warnings))
 
 

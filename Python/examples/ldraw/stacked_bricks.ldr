@@ -1,0 +1,15 @@
+0 Stacked bricks
+0 Name: stacked_bricks.ldr
+0 Author: JARVIS example
+0 Plain bricks only: gray plate, red, blue and yellow bricks. 4 steps, 7 parts.
+1 7 80 -8 40 1 0 0 0 1 0 0 0 1 3035.dat
+0 STEP
+1 4 40 -32 20 1 0 0 0 1 0 0 0 1 3001.dat
+1 4 120 -32 60 1 0 0 0 1 0 0 0 1 3001.dat
+0 STEP
+1 1 120 -56 20 1 0 0 0 1 0 0 0 1 3001.dat
+1 1 40 -56 60 1 0 0 0 1 0 0 0 1 3001.dat
+0 STEP
+1 14 60 -80 60 1 0 0 0 1 0 0 0 1 3003.dat
+1 14 100 -80 20 1 0 0 0 1 0 0 0 1 3003.dat
+0 STEP

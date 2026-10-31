@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -239,8 +240,17 @@ def convert_ldraw(
                         p.pos[1] + HEIGHT_LDU[family], p.line))
 
     ground = max(r[6] for r in raw)           # LDraw y points down: biggest y = lowest
+    # A whole model may sit on a grid shifted by a fixed fraction of a stud (the model's
+    # origin need not be a stud corner). Use the most common fraction as the shift so a
+    # consistent shift is not mistaken for off-grid parts.
+    def _shift(values):
+        fracs = Counter(round(v - math.floor(v), 2) for v in values)
+        return fracs.most_common(1)[0][0]
+
+    off_x, off_z = _shift([r[4] for r in raw]), _shift([r[5] for r in raw])
     grid = []
     for si, kind, color, orient, sx, sz, bottom, line in raw:
+        sx, sz = sx - off_x, sz - off_z
         gx, gz, gl = round(sx), round(sz), (ground - bottom) / PLATE
         if abs(sx - gx) > OFF_GRID or abs(sz - gz) > OFF_GRID or abs(gl - round(gl)) > OFF_GRID:
             warn.append(f"line {line}: {kind} is not on the stud/plate grid; rounded")

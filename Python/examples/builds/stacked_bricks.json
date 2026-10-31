@@ -1,0 +1,123 @@
+{
+  "schema_version": "0.2.0",
+  "domain": "lego",
+  "build_id": "stacked_bricks",
+  "name": "Stacked bricks",
+  "steps": [
+    {
+      "index": 1,
+      "instruction": "Add light_gray plate_4x8.",
+      "adds": [
+        {
+          "kind": "plate_4x8",
+          "attributes": {
+            "color": "light_gray"
+          },
+          "location": [
+            0,
+            0,
+            0
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "instruction": "Add 2 x red brick_2x4.",
+      "adds": [
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "red"
+          },
+          "location": [
+            0,
+            0,
+            1
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        },
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "red"
+          },
+          "location": [
+            4,
+            2,
+            1
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "instruction": "Add 2 x blue brick_2x4.",
+      "adds": [
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "blue"
+          },
+          "location": [
+            4,
+            0,
+            4
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        },
+        {
+          "kind": "brick_2x4",
+          "attributes": {
+            "color": "blue"
+          },
+          "location": [
+            0,
+            2,
+            4
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "instruction": "Add 2 x yellow brick_2x2.",
+      "adds": [
+        {
+          "kind": "brick_2x2",
+          "attributes": {
+            "color": "yellow"
+          },
+          "location": [
+            2,
+            2,
+            7
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        },
+        {
+          "kind": "brick_2x2",
+          "attributes": {
+            "color": "yellow"
+          },
+          "location": [
+            4,
+            0,
+            7
+          ],
+          "orientation": 0,
+          "confidence": 1.0
+        }
+      ]
+    }
+  ]
+}
