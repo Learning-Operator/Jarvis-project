@@ -2,29 +2,37 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/jarvis/scene_state.schema.json",
   "title": "SceneState",
-  "description": "Perception output: what the camera sees, as structured data. Produced by the vision module, consumed by verification and the guidance agents.",
+  "description": "Perception output: what the camera sees, as structured data. Produced by the vision module, consumed by verification and the guidance agents. Schema 0.2 is domain-neutral; LEGO is the first domain.",
   "type": "object",
-  "required": ["schema_version", "timestamp", "hand_present", "pieces"],
+  "required": ["schema_version", "domain", "timestamp", "hand_present", "entities"],
   "additionalProperties": false,
   "properties": {
     "schema_version": {"type": "string"},
+    "domain": {"type": "string", "description": "Which task world this scene is from, e.g. 'lego' or 'generic'. Must match the build's domain."},
     "timestamp": {"type": "number", "description": "Seconds; same clock as the frame."},
     "frame_id": {"type": ["string", "null"]},
-    "hand_present": {"type": "boolean", "description": "A hand occludes or is manipulating pieces; verification reports 'uncertain'."},
-    "pieces": {"type": "array", "items": {"$ref": "#/$defs/piece"}}
+    "hand_present": {"type": "boolean", "description": "A hand occludes or is manipulating items; verification reports 'uncertain'."},
+    "entities": {"type": "array", "items": {"$ref": "#/$defs/entity"}}
   },
   "$defs": {
-    "piece": {
+    "entity": {
+      "description": "Anything that can be present or absent in the task's world.",
       "type": "object",
-      "required": ["piece_type", "color", "x", "y", "layer", "rotation", "confidence"],
+      "required": ["kind", "attributes", "location", "orientation", "confidence"],
       "additionalProperties": false,
       "properties": {
-        "piece_type": {"type": "string", "examples": ["brick_2x4", "plate_1x2"]},
-        "color": {"type": "string"},
-        "x": {"type": "integer", "description": "Anchor stud column on the baseplate grid."},
-        "y": {"type": "integer", "description": "Anchor stud row on the baseplate grid."},
-        "layer": {"type": "integer", "minimum": 0, "description": "0 = on the baseplate."},
-        "rotation": {"type": "integer", "enum": [0, 90, 180, 270]},
+        "kind": {"type": "string", "examples": ["brick_2x4", "resistor"]},
+        "attributes": {
+          "type": "object",
+          "description": "Free-form properties compared for equality, e.g. {\"color\": \"red\"} or {\"value\": \"220ohm\"}."
+        },
+        "location": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "number"},
+          "description": "Coordinates; the meaning is defined by the domain. LEGO: [x, y, layer]: x, y in studs, layer in plate heights (a brick is 3)."
+        },
+        "orientation": {"type": ["number", "null"], "description": "Degrees. null = not applicable / unconstrained. LEGO: 0, 90, 180, 270."},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1}
       }
     }

@@ -1,0 +1,14 @@
+0 Tiny three-brick tower
+0 Name: tiny_tower.ldr
+0 Author: JARVIS example
+0 // Same model as examples/builds/tiny_tower.json, written in LDraw.
+0 // LDraw y points DOWN, so "up" is negative y. 1 stud = 20 LDU, 1 brick = 24 LDU.
+0 // Step 1: red 2x4 brick (3001), flat, anchor stud (0,0).
+1 4 40 -24 20 1 0 0 0 1 0 0 0 1 3001.dat
+0 STEP
+0 // Step 2: blue 2x4 brick, turned 90 degrees, one brick-height up (3 plates).
+1 1 20 -48 40 0 0 -1 0 1 0 1 0 0 3001.dat
+0 STEP
+0 // Step 3: yellow 2x2 brick (3003) on top.
+1 14 20 -72 20 1 0 0 0 1 0 0 0 1 3003.dat
+0 STEP

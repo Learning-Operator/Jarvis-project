@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/jarvis/build_spec.schema.json",
   "title": "BuildSpec",
-  "description": "Ground truth for a build: ordered steps, each adding pieces. The verifier diffs observed scenes against this. Owner/format to be agreed with the team.",
+  "description": "Ground truth for a task: ordered steps, each adding entities. The verifier diffs observed scenes against this. Produced by a domain adapter (for LEGO, from LDraw/Studio files). Owner/format to be agreed with the team.",
   "type": "object",
-  "required": ["schema_version", "build_id", "name", "steps"],
+  "required": ["schema_version", "domain", "build_id", "name", "steps"],
   "additionalProperties": false,
   "properties": {
     "schema_version": {"type": "string"},
+    "domain": {"type": "string"},
     "build_id": {"type": "string"},
     "name": {"type": "string"},
     "steps": {
@@ -20,7 +21,7 @@
         "properties": {
           "index": {"type": "integer", "minimum": 1},
           "instruction": {"type": "string"},
-          "adds": {"type": "array", "minItems": 1, "items": {"$ref": "scene_state.schema.json#/$defs/piece"}}
+          "adds": {"type": "array", "minItems": 1, "items": {"$ref": "scene_state.schema.json#/$defs/entity"}}
         }
       }
     }

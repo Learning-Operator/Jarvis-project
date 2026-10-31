@@ -1,13 +1,13 @@
-"""Check a set of pieces against one step of a build, from the command line.
+"""Check what is in front of you against one step of a build, from the command line.
 
-    python3 -m jarvis_vision.check BUILD.json PIECES.json --step 2
-    python3 -m jarvis_vision.check BUILD.json PIECES.json --step 2 --hand
+    python3 -m jarvis_vision.check BUILD.json ITEMS.json --step 2
+    python3 -m jarvis_vision.check BUILD.json ITEMS.json --step 2 --hand
 
-BUILD.json  : a build spec (see examples/builds/tiny_tower.json)
-PIECES.json : either a list of pieces, or a scene object {"pieces": [...]}.
-              A piece needs piece_type, color, x, y; layer, rotation and
-              confidence are optional (0, 0 and 1.0).
---hand      : pretend a hand is in the frame (result will be "uncertain").
+BUILD.json : a build spec (see examples/builds/)
+ITEMS.json : either a list of items, or a scene object {"entities": [...]}.
+             Items use the schema-0.2 form (kind, attributes, location, orientation).
+             For LEGO, the shorthand piece_type/color/x/y/layer/rotation also works.
+--hand     : pretend a hand is in the frame (result will be "uncertain").
 """
 from __future__ import annotations
 
@@ -17,41 +17,58 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from .models import BuildSpec, ErrorType, Piece, PieceError, SceneState, Status
+from .models import BuildSpec, Entity, EntityError, ErrorType, SceneState, Status
 from .verifier import verify
 
 
-def describe(p: Piece) -> str:
-    return (f"{p.color} {p.piece_type} at (x={p.x}, y={p.y}, layer={p.layer}), "
-            f"rotation {p.rotation}")
+def _num(v) -> str:
+    return f"{v:g}" if isinstance(v, float) else str(v)
 
 
-def explain(e: PieceError) -> str:
-    t, exp, obs = e.error_type, e.expected, e.observed
-    if t == ErrorType.WRONG_COLOR:
-        return f"Wrong color: expected {exp.color} but found {obs.color} ({describe(exp)})."
+def _where(e: Entity) -> str:
+    return "(" + ", ".join(_num(c) for c in e.location) + ")"
+
+
+def _label(e: Entity) -> str:
+    attrs = ", ".join(f"{k}={v}" for k, v in sorted(e.attributes.items()))
+    return f"{e.kind} ({attrs})" if attrs else e.kind
+
+
+def describe(e: Entity) -> str:
+    text = f"{_label(e)} at {_where(e)}"
+    if e.orientation is not None:
+        text += f", orientation {_num(e.orientation)}"
+    return text
+
+
+def explain(err: EntityError) -> str:
+    t, exp, obs = err.error_type, err.expected, err.observed
+    if t == ErrorType.WRONG_ATTRIBUTE:
+        names = [n for n in (err.detail or "").split(",") if n]
+        want = ", ".join(str(exp.attributes.get(n)) for n in names)
+        have = ", ".join(str(obs.attributes.get(n)) for n in names)
+        return f"Wrong {', '.join(names)}: expected {want}, found {have} ({exp.kind} at {_where(exp)})."
     if t == ErrorType.WRONG_ORIENTATION:
-        return (f"Wrong rotation: {obs.color} {obs.piece_type} is turned {obs.rotation} "
-                f"degrees, should be {exp.rotation}.")
-    if t == ErrorType.WRONG_POSITION:
-        return (f"Wrong place: {obs.color} {obs.piece_type} is at "
-                f"(x={obs.x}, y={obs.y}, layer={obs.layer}), should be at "
-                f"(x={exp.x}, y={exp.y}, layer={exp.layer}).")
-    if t == ErrorType.WRONG_PIECE:
-        return f"Wrong piece: expected {describe(exp)} but found a {obs.piece_type}."
-    if t == ErrorType.MISSING_PIECE:
-        return f"Missing piece from an earlier step: {describe(exp)}."
+        return (f"Wrong orientation: {_label(obs)} at {_where(obs)} is at "
+                f"{_num(obs.orientation)} degrees, should be {_num(exp.orientation)}.")
+    if t == ErrorType.WRONG_LOCATION:
+        return f"Wrong place: {_label(obs)} is at {_where(obs)}, should be at {_where(exp)}."
+    if t == ErrorType.WRONG_KIND:
+        return f"Wrong kind of item: expected {describe(exp)} but found {obs.kind}."
+    if t == ErrorType.MISSING_ITEM:
+        return f"Missing item from an earlier step: {describe(exp)}."
     hint = ""
-    if e.detail and e.detail.startswith("belongs_to_step_"):
-        hint = f" (this belongs to step {e.detail.rsplit('_', 1)[1]}: you may be ahead)"
-    return f"Extra piece that is not part of this step: {describe(obs)}{hint}."
+    if err.detail and err.detail.startswith("belongs_to_step_"):
+        hint = f" (this belongs to step {err.detail.rsplit('_', 1)[1]}: you may be ahead)"
+    return f"Extra item that is not part of this step: {describe(obs)}{hint}."
 
 
-def load_scene(path: str, hand: bool) -> SceneState:
+def load_scene(path: str, hand: bool, default_domain: str) -> SceneState:
     data = json.loads(Path(path).read_text())
     if isinstance(data, list):
-        data = {"pieces": data}
+        data = {"entities": data}
     data.setdefault("timestamp", 0.0)
+    data.setdefault("domain", default_domain)
     if hand:
         data["hand_present"] = True
     return SceneState.from_dict(data)
@@ -66,16 +83,16 @@ HEADLINE = {
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Check pieces against a build step.")
+    ap = argparse.ArgumentParser(description="Check items against a build step.")
     ap.add_argument("build")
-    ap.add_argument("pieces")
+    ap.add_argument("items")
     ap.add_argument("--step", type=int, required=True)
     ap.add_argument("--hand", action="store_true", help="simulate a hand in the frame")
     args = ap.parse_args(argv)
 
     try:
         build = BuildSpec.from_dict(json.loads(Path(args.build).read_text()))
-        scene = load_scene(args.pieces, args.hand)
+        scene = load_scene(args.items, args.hand, build.domain)
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         print(f"Could not read the input files: {exc!r}", file=sys.stderr)
         return 2
@@ -84,19 +101,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     step = next(s for s in build.steps if s.index == args.step)
-    result = verify(scene, build, args.step)
-    print(f"Build: {build.name}")
+    try:
+        result = verify(scene, build, args.step)
+    except ValueError as exc:
+        print(f"Cannot check: {exc}", file=sys.stderr)
+        return 2
+    print(f"Build: {build.name} (domain: {build.domain})")
     print(f"Step {args.step}: {step.instruction}")
-    print(f"You gave me {len(scene.pieces)} piece(s).\n")
+    print(f"You gave me {len(scene.entities)} item(s).\n")
     print(HEADLINE[result.status])
     if result.reason:
         print(f"  Reason: {result.reason.replace('_', ' ')}")
-    for e in result.errors:
-        print(f"  - {explain(e)}")
+    for err in result.errors:
+        print(f"  - {explain(err)}")
     if result.pending:
         print("  Still to place this step:")
-        for p in result.pending:
-            print(f"  - {describe(p)}")
+        for e in result.pending:
+            print(f"  - {describe(e)}")
     return 0
 
 
