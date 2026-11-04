@@ -1,0 +1,64 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Light an LED on a breadboard",
+  "goal": "A red LED lit steadily, connected through a 220 ohm resistor to a 5V source and ground on a breadboard.",
+  "needs_clarification": false,
+  "clarifying_questions": [],
+  "assumptions": [
+    "A standard solderless breadboard with two power rails along each long edge.",
+    "A 5V source is available (for example an Arduino 5V pin and GND pin) with the power OFF to start."
+  ],
+  "materials": [
+    {"name": "breadboard", "kind": "tool", "quantity": "1"},
+    {"name": "red LED", "kind": "material", "quantity": "1"},
+    {"name": "220 ohm resistor", "kind": "material", "quantity": "1"},
+    {"name": "jumper wire", "kind": "material", "quantity": "2"},
+    {"name": "5V power source", "kind": "tool", "quantity": "1"}
+  ],
+  "safety_notes": [
+    "Never connect an LED to power without a resistor; it can burn out or overheat.",
+    "Keep the power source off while you wire."
+  ],
+  "steps": [
+    {
+      "index": 1,
+      "title": "Place the resistor",
+      "instruction": "Push the 220 ohm resistor into the breadboard so its two legs sit in two different numbered rows, a few columns apart.",
+      "expected_result": "One resistor bridges two different rows of the breadboard, both legs fully pushed in.",
+      "materials_used": ["220 ohm resistor", "breadboard"],
+      "common_mistakes": ["Putting both legs in the same row, which shorts the resistor out."]
+    },
+    {
+      "index": 2,
+      "title": "Place the LED",
+      "instruction": "Push the LED in so its longer leg is in the same row as one end of the resistor and its shorter leg is in a new, empty row.",
+      "expected_result": "The LED's long leg shares a row with a resistor leg; the short leg is alone in its own row.",
+      "materials_used": ["red LED"],
+      "common_mistakes": ["Reversing the LED so the long leg is on the wrong side; it will not light."]
+    },
+    {
+      "index": 3,
+      "title": "Connect the ground wire",
+      "instruction": "Run a jumper wire from the row holding the LED's short leg to the ground (GND) rail or pin.",
+      "expected_result": "A wire runs from the LED's short-leg row to the ground connection.",
+      "materials_used": ["jumper wire"],
+      "common_mistakes": ["Connecting to the 5V rail instead of ground."]
+    },
+    {
+      "index": 4,
+      "title": "Connect the power wire",
+      "instruction": "Run a second jumper wire from the free end of the resistor's row to the 5V connection.",
+      "expected_result": "A second wire runs from the resistor's open end to the 5V connection.",
+      "materials_used": ["jumper wire"],
+      "common_mistakes": ["Skipping the resistor and wiring 5V straight to the LED."]
+    },
+    {
+      "index": 5,
+      "title": "Power on and check",
+      "instruction": "Switch the 5V source on.",
+      "expected_result": "The red LED is lit and steady.",
+      "materials_used": ["5V power source"],
+      "common_mistakes": ["LED stays dark: re-check LED direction and that every leg is fully seated."]
+    }
+  ]
+}
