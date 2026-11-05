@@ -1,4 +1,0 @@
-# Only for jarvis_vision.audio_narration. Whisper pulls in PyTorch, which is several GB.
--r requirements.txt
-sounddevice
-openai-whisper
