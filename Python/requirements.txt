@@ -5,3 +5,5 @@ requests
 sounddevice
 soundfile
 openai-whisper
+numpy
+opencv-python-headless
