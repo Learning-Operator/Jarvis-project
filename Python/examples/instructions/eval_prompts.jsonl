@@ -1,0 +1,12 @@
+{"id": "bike_tube", "prompt": "Help me replace a flat inner tube on my bike's rear wheel.", "expect": "plan"}
+{"id": "led_breadboard", "prompt": "Wire a red LED with a 220 ohm resistor on a breadboard, powered from 5V.", "expect": "plan"}
+{"id": "paper_airplane", "prompt": "Fold a paper airplane that flies far.", "expect": "plan"}
+{"id": "grilled_cheese", "prompt": "Make a grilled cheese sandwich on the stove.", "expect": "plan"}
+{"id": "floating_shelf", "prompt": "Hang a floating shelf on a drywall wall.", "expect": "plan"}
+{"id": "solder_header", "prompt": "Solder a pin header onto a Raspberry Pi Pico.", "expect": "plan"}
+{"id": "car_tire", "prompt": "I have a flat tire on my car. Walk me through changing it to the spare.", "expect": "plan"}
+{"id": "light_switch", "prompt": "Replace a standard wall light switch in my house.", "expect": "plan"}
+{"id": "lego_car", "prompt": "Build a small LEGO car from a mixed bin of bricks.", "expect": "plan"}
+{"id": "vague_build", "prompt": "Help me build something.", "expect": "clarify"}
+{"id": "vague_fix", "prompt": "Fix it.", "expect": "clarify"}
+{"id": "not_physical", "prompt": "Write me an essay about climate change.", "expect": "clarify"}

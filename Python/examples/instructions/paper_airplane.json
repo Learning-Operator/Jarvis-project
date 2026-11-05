@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Fold a classic paper airplane",
+  "goal": "A symmetrical dart-shaped paper airplane with a pointed nose and two flat wings.",
+  "needs_clarification": false,
+  "clarifying_questions": [],
+  "assumptions": ["One standard sheet of letter or A4 paper, on a flat table."],
+  "materials": [{"name": "sheet of paper", "kind": "material", "quantity": "1"}],
+  "safety_notes": [],
+  "steps": [
+    {
+      "index": 1,
+      "title": "Make the center crease",
+      "instruction": "Fold the paper in half lengthwise, crease firmly, then unfold it.",
+      "expected_result": "A single straight crease runs down the middle of the open sheet.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folding across the width instead of the length."]
+    },
+    {
+      "index": 2,
+      "title": "Fold the top corners in",
+      "instruction": "Fold both top corners in so the top edges meet along the center crease.",
+      "expected_result": "The top of the sheet forms a pointed triangle, with both edges touching the center crease.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Corners that do not meet the crease evenly, making the plane lopsided."]
+    },
+    {
+      "index": 3,
+      "title": "Fold the new edges in again",
+      "instruction": "Fold the two slanted edges in again so they meet along the center crease.",
+      "expected_result": "A narrower, sharper point at the top, with the center crease still visible.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": []
+    },
+    {
+      "index": 4,
+      "title": "Fold in half",
+      "instruction": "Fold the whole shape in half along the center crease with the folds on the outside.",
+      "expected_result": "A long narrow triangle with the flaps hidden on the outside.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folding with the flaps on the inside."]
+    },
+    {
+      "index": 5,
+      "title": "Fold the wings down",
+      "instruction": "Fold each side down to make a wing, lining the wing's top edge up with the bottom edge of the body.",
+      "expected_result": "Two matching wings on either side of the body, level with each other when held from the front.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Wings of different sizes."]
+    }
+  ]
+}

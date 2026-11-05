@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Replace a flat inner tube on a bicycle wheel",
+  "goal": "A wheel with a new inner tube, tire seated evenly on the rim and inflated.",
+  "needs_clarification": false,
+  "clarifying_questions": [],
+  "assumptions": [
+    "A standard bicycle with a removable wheel and a clincher tire.",
+    "The replacement tube matches the tire size printed on the tire's sidewall.",
+    "The wheel is already off the bike."
+  ],
+  "materials": [
+    {"name": "new inner tube", "kind": "material", "quantity": "1"},
+    {"name": "tire levers", "kind": "tool", "quantity": "2 or 3"},
+    {"name": "pump", "kind": "tool", "quantity": "1"}
+  ],
+  "safety_notes": ["Do not over-inflate; stay below the maximum pressure printed on the tire sidewall."],
+  "steps": [
+    {
+      "index": 1,
+      "title": "Deflate and unseat the tire",
+      "instruction": "Let any remaining air out of the tube and push the tire edges away from the rim all the way around.",
+      "expected_result": "The wheel is flat on the table and the tire sits loose, not gripping the rim.",
+      "materials_used": [],
+      "common_mistakes": ["Starting to lever while the tire is still tight on the rim."]
+    },
+    {
+      "index": 2,
+      "title": "Lever one side of the tire off",
+      "instruction": "Hook a tire lever under one tire edge and pry it over the rim, then work a second lever along until one side of the tire is off the rim.",
+      "expected_result": "One side of the tire hangs outside the rim while the tube is exposed.",
+      "materials_used": ["tire levers"],
+      "common_mistakes": ["Pinching the tube under a lever and puncturing it."]
+    },
+    {
+      "index": 3,
+      "title": "Remove the old tube",
+      "instruction": "Pull the old tube out of the tire, then take the valve out through its hole in the rim.",
+      "expected_result": "The old tube is out and lying beside the wheel; the tire is still on one side of the rim.",
+      "materials_used": [],
+      "common_mistakes": []
+    },
+    {
+      "index": 4,
+      "title": "Check the tire for the cause",
+      "instruction": "Run your fingers carefully along the inside of the tire to find and remove any thorn, glass or wire.",
+      "expected_result": "The inside of the tire is clear of debris.",
+      "materials_used": [],
+      "common_mistakes": ["Skipping this and puncturing the new tube on the same object."]
+    },
+    {
+      "index": 5,
+      "title": "Fit the new tube",
+      "instruction": "Add just enough air to the new tube to give it shape, push the valve through the rim hole, then tuck the tube inside the tire.",
+      "expected_result": "The new tube sits fully inside the tire with the valve straight through the rim hole.",
+      "materials_used": ["new inner tube"],
+      "common_mistakes": ["A twisted tube or a crooked valve."]
+    },
+    {
+      "index": 6,
+      "title": "Put the tire back on the rim",
+      "instruction": "Starting opposite the valve, push the tire bead back over the rim by hand, finishing near the valve.",
+      "expected_result": "The tire is fully on the rim with no tube visible between the tire and rim.",
+      "materials_used": ["tire levers"],
+      "common_mistakes": ["Trapping the tube between the tire and the rim."]
+    },
+    {
+      "index": 7,
+      "title": "Inflate",
+      "instruction": "Pump the tire up to the pressure printed on the sidewall.",
+      "expected_result": "The tire is firm and round, with an even line along both sides of the rim.",
+      "materials_used": ["pump"],
+      "common_mistakes": ["Stopping when the tire is too soft, or inflating past the printed maximum."]
+    }
+  ]
+}
