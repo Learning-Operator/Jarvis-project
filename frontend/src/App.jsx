@@ -1,4 +1,5 @@
 import { useState } from "react";
+import CoachPanel from "./components/CoachPanel";
 
 export default function App() {
   const [setId, setSetId] = useState("");
@@ -32,6 +33,7 @@ export default function App() {
 
   return (
     <div>
+      <CoachPanel />
       <form onSubmit={handleSubmit}>
         <input
           type="text"

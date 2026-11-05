@@ -199,6 +199,17 @@ class EntityError:
             "detail": self.detail,
         }
 
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "EntityError":
+        expected, observed = d.get("expected"), d.get("observed")
+        return cls(
+            error_type=ErrorType(d["error_type"]),
+            expected=Entity.from_dict(expected) if expected else None,
+            observed=Entity.from_dict(observed) if observed else None,
+            confidence=float(d.get("confidence", 1.0)),
+            detail=d.get("detail"),
+        )
+
     def signature(self) -> Tuple[Any, ...]:
         return (
             self.error_type.value,
@@ -234,6 +245,20 @@ class VerificationResult:
             "errors": [e.to_dict() for e in self.errors],
             "pending": [e.to_dict() for e in self.pending],
         }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, Any]) -> "VerificationResult":
+        return cls(
+            build_id=d["build_id"],
+            step=int(d["step"]),
+            status=Status(d["status"]),
+            confidence=float(d.get("confidence", 1.0)),
+            timestamp=float(d.get("timestamp", 0.0)),
+            errors=[EntityError.from_dict(e) for e in d.get("errors", [])],
+            pending=[Entity.from_dict(e) for e in d.get("pending", [])],
+            reason=d.get("reason"),
+            domain=d.get("domain", DEFAULT_DOMAIN),
+        )
 
     def signature(self) -> Tuple[Any, ...]:
         """Stable identity of this result for debouncing (ignores timestamps)."""

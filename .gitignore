@@ -223,3 +223,7 @@ __marimo__/
 node_modules/
 frontend/dist/
 Python/instructions/
+
+# Runtime logs
+narration.jsonl
+feedback.jsonl

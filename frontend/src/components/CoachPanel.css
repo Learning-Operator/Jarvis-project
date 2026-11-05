@@ -1,0 +1,61 @@
+.coach {
+  max-width: 560px;
+  margin-bottom: 24px;
+  padding: 16px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+}
+
+.coach h2 {
+  margin: 0 0 12px;
+}
+
+.coach label {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.coach select,
+.coach input[type="text"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+}
+
+.coach-speak input {
+  margin-right: 6px;
+}
+
+.coach-result {
+  margin-top: 16px;
+}
+
+.coach-result p {
+  margin: 8px 0;
+}
+
+.coach-status {
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: white;
+  font-size: 0.85em;
+  text-transform: capitalize;
+}
+
+.coach-status-correct {
+  background: #1a7f37;
+}
+
+.coach-status-incorrect {
+  background: #c62828;
+}
+
+.coach-status-in_progress {
+  background: #0b5cad;
+}
+
+.coach-status-uncertain {
+  background: #6b6b6b;
+}
