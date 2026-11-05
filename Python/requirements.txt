@@ -4,6 +4,3 @@ python-dotenv
 requests
 numpy
 opencv-python-headless
-sounddevice
-soundfile
-openai-whisper

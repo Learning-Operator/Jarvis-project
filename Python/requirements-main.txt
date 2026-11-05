@@ -1,0 +1,6 @@
+# Only for jarvis_main. Whisper pulls in PyTorch, which is several GB.
+-r requirements.txt
+openai
+sounddevice
+soundfile
+openai-whisper

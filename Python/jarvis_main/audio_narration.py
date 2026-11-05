@@ -1,4 +1,4 @@
-# Python/jarvis_vision/audio_narration.py
+# Python/jarvis_main/audio_narration.py
 """
 Audio narration capture and Whisper‑Tiny transcription.
 
@@ -13,8 +13,8 @@ invoked immediately after each successful transcription.
 Typical usage
 -------------
 
->>> from jarvis_vision.audio_narration import AudioNarration
->>> narr = AudioNarration(output_path="Python/jarvis_vision/narration.jsonl")
+>>> from jarvis_main.audio_narration import AudioNarration
+>>> narr = AudioNarration(output_path="Python/jarvis_main/narration.jsonl")
 >>> narr.start()     # Begins listening in a background thread
 ...                     # User narrates something and stops talking
 >>> # ``narration.jsonl`` now contains a new JSON line with the transcribed
@@ -103,7 +103,7 @@ class AudioNarration:
 
     def __init__(
         self,
-        output_path: str | Path = "Python/jarvis_vision/narration.jsonl",
+        output_path: str | Path = "Python/jarvis_main/narration.jsonl",
         pause_duration: float = 2.0,
         chunk_duration: float = 0.5,
         silence_threshold: float = 20.0,
@@ -238,7 +238,7 @@ class AudioNarration:
 # Demo and self‑test
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":  # pragma: no cover – manual test only
-    narr = AudioNarration(output_path="Python/jarvis_vision/narration.jsonl")
+    narr = AudioNarration(output_path="Python/jarvis_main/narration.jsonl")
 
     def _print(text: str) -> None:
         print("[Transcribed]", text)

@@ -1,4 +1,4 @@
-# Python/jarvis_vision/llm_guidance.py
+# Python/jarvis_main/llm_guidance.py
 
 """
 LLM-based guidance module.
@@ -27,7 +27,7 @@ from typing import Dict, Any, Optional
 
 import openai
 
-from .models import VerificationResult
+from jarvis_vision.models import VerificationResult
 
 
 def load_instructions(path: str) -> Dict[int, str]:
@@ -114,8 +114,8 @@ def query_llm(prompt: str, model: str = "gpt-4o-mini") -> str:
 def generate_feedback(
     verification: VerificationResult,
     narration: str,
-    instructions_path: str = "Python/jarvis_vision/step_instructions.json",
-    output_path: str = "Python/jarvis_vision/feedback.jsonl",
+    instructions_path: str = "Python/jarvis_main/step_instructions.json",
+    output_path: str = "Python/jarvis_main/feedback.jsonl",
     model: str = "gpt-4o-mini",
 ) -> None:
     """
@@ -168,9 +168,9 @@ if __name__ == "__main__":
                         help="Path to a JSON file containing a single VerificationResult object (as exported by jarvis_vision).")
     parser.add_argument("--narration", type=str, required=True,
                         help="Free‑form narration transcribed by the user.")
-    parser.add_argument("--instructions", type=str, default="Python/jarvis_vision/step_instructions.json",
+    parser.add_argument("--instructions", type=str, default="Python/jarvis_main/step_instructions.json",
                         help="Path to the step instruction file.")
-    parser.add_argument("--output", type=str, default="Python/jarvis_vision/feedback.jsonl",
+    parser.add_argument("--output", type=str, default="Python/jarvis_main/feedback.jsonl",
                         help="Where to write the feedback.")
     parser.add_argument("--model", type=str, default="gpt-4o-mini",
                         help="OpenAI model to query.")
