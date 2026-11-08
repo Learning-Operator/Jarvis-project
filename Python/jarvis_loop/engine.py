@@ -1,0 +1,172 @@
+"""The live loop: turns frames, speech and the passage of time into events for the user.
+
+    engine = LoopEngine(MonitorPipeline(detector, build), advisor, outputs=[ConsoleOutput()])
+    engine.start(t)
+    engine.on_frame(frame, t)     # every camera frame
+    engine.on_speech(text, t)     # every transcript
+    engine.tick(t)                # now and then, for idle hints
+
+Vision decides; the engine only decides *when to speak*:
+  * a step is announced when it starts, and the build when it is finished;
+  * a mistake gets advice, and so does fixing it;
+  * the user speaking always gets an answer;
+  * after ``idle_after`` seconds with no progress, a hint.
+The pipeline already smooths frames and reports only state changes, so the model
+is called a handful of times per step, not per frame.
+
+Every call returns the events it produced and also sends them to ``outputs``.
+Time is passed in, so the engine is deterministic and needs no threads.
+"""
+from __future__ import annotations
+
+import sys
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
+
+from jarvis_vision.models import Status, StepSpec, VerificationResult
+from jarvis_vision.pipeline import MonitorPipeline
+
+from .advice import AdviceRequest, Advisor, fallback_advice
+
+Output = Callable[["LoopEvent"], None]
+
+
+@dataclass
+class LoopEvent:
+    kind: str                       # "step" | "status" | "advice" | "user" | "finished"
+    t: float                        # session time, seconds
+    step: int
+    text: str = ""
+    status: Optional[str] = None    # verifier status, for "status" events
+    trigger: Optional[str] = None   # what caused advice: "vision" | "speech" | "idle"
+    source: Optional[str] = None    # who wrote the text: "rules", an advisor name, or "fallback"
+    detail: Optional[str] = None    # why the fallback was used
+    timings_ms: Dict[str, float] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if v not in (None, "", {})}
+
+
+class LoopEngine:
+    def __init__(
+        self,
+        pipeline: MonitorPipeline,
+        advisor: Optional[Advisor] = None,
+        outputs: Iterable[Output] = (),
+        gate: Any = None,
+        idle_after: float = 30.0,
+        history_size: int = 6,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        """``gate``: optional object with ``update(frame) -> bool`` (e.g. preprocess.FrameGate);
+        frames it rejects never reach the detector."""
+        self.pipeline = pipeline
+        self.build = pipeline.build
+        self.advisor = advisor
+        self.outputs = list(outputs)
+        self.gate = gate
+        self.idle_after = idle_after
+        self.clock = clock
+        self.history: Deque[Tuple[str, str]] = deque(maxlen=history_size)
+        self.last_result: Optional[VerificationResult] = None
+        self._last_activity = 0.0
+        self._started = False
+
+    @property
+    def finished(self) -> bool:
+        return self.pipeline.finished
+
+    @property
+    def step(self) -> StepSpec:
+        return next(s for s in self.build.steps if s.index == self.pipeline.step)
+
+    # ------------------------------------------------------------------ inputs
+
+    def start(self, t: float) -> List[LoopEvent]:
+        self._started = True
+        return self._emit([self._step_event(t)], t)
+
+    def on_frame(self, frame: Any, t: float) -> List[LoopEvent]:
+        if not self._started or self.finished:
+            return []
+        if self.gate is not None and not self.gate.update(frame):
+            return []
+        t0 = self.clock()
+        result = self.pipeline.process(frame, t)
+        vision_ms = _ms(self.clock() - t0)
+        if result is None:
+            return []
+
+        events = [LoopEvent("status", t, result.step, status=result.status.value,
+                            timings_ms={"vision": vision_ms})]
+        previous, self.last_result = self.last_result, result
+        if result.status == Status.CORRECT:
+            self.last_result = None
+            if self.finished:
+                events.append(LoopEvent("finished", t, result.step, "Build complete. Nice work!", source="rules"))
+            else:
+                events.append(self._step_event(t))
+        elif result.status == Status.INCORRECT:
+            events.append(self._advice(t, "vision"))
+        elif previous is not None and previous.status == Status.INCORRECT:
+            events.append(self._advice(t, "vision"))  # the mistake was fixed
+        return self._emit(events, t)
+
+    def on_speech(self, text: str, t: float) -> List[LoopEvent]:
+        text = text.strip()
+        if not self._started or not text:
+            return []
+        events = [LoopEvent("user", t, self.pipeline.step, text)]
+        self.history.append(("user", text))
+        if self.finished:
+            events.append(LoopEvent("advice", t, self.pipeline.step, "The build is already complete.",
+                                    trigger="speech", source="rules"))
+        else:
+            events.append(self._advice(t, "speech", text))
+        return self._emit(events, t)
+
+    def tick(self, t: float) -> List[LoopEvent]:
+        if not self._started or self.finished or t - self._last_activity < self.idle_after:
+            return []
+        return self._emit([self._advice(t, "idle")], t)
+
+    # ----------------------------------------------------------------- helpers
+
+    def _step_event(self, t: float) -> LoopEvent:
+        step = self.step
+        return LoopEvent("step", t, step.index, f"Step {step.index} of {len(self.build.steps)}: {step.instruction}",
+                         source="rules")
+
+    def _advice(self, t: float, trigger: str, narration: str = "") -> LoopEvent:
+        request = AdviceRequest(self.build, self.step, trigger, self.last_result, narration, tuple(self.history))
+        event = LoopEvent("advice", t, self.pipeline.step, trigger=trigger)
+        if self.advisor is None:
+            event.text, event.source = fallback_advice(request), "rules"
+        else:
+            t0 = self.clock()
+            try:
+                event.text, event.source = self.advisor.advise(request).strip(), self.advisor.name
+                if not event.text:
+                    raise ValueError("advisor returned no text")
+            except Exception as exc:  # the loop must keep running whatever the model does
+                event.text, event.source, event.detail = fallback_advice(request), "fallback", str(exc)
+            event.timings_ms["advice"] = _ms(self.clock() - t0)
+        self.history.append(("jarvis", event.text))
+        return event
+
+    def _emit(self, events: List[LoopEvent], t: float) -> List[LoopEvent]:
+        if events:
+            self._last_activity = t
+        for event in events:
+            for output in self.outputs:
+                try:
+                    output(event)
+                except Exception as exc:  # one broken output must not stop the others
+                    print(f"warning: loop output failed: {exc!r}", file=sys.stderr)
+        return events
+
+
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
