@@ -44,9 +44,17 @@ from pathlib import Path
 from datetime import datetime
 from typing import Callable, Optional
 
-import numpy as np
-import sounddevice as sd
-import soundfile as sf
+try:
+    import numpy as np
+except Exception:  # pragma: no cover
+    np = None
+
+# import sounddevice lazily in methods that require it
+try:
+    import soundfile as sf
+except Exception:  # pragma: no cover
+    sf = None
+
 
 # Whisper is heavy – load the tiny model once per process
 try:
@@ -131,6 +139,12 @@ class AudioNarration:
             )
         self._active = True
         self._stop_event.clear()
+        # Lazy import of sounddevice to defer dependency until actually needed
+        try:
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover
+            raise RuntimeError("sounddevice is required to start the audio stream") from exc
+
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -164,6 +178,12 @@ class AudioNarration:
         buffer = []
 
         silence_start: Optional[datetime] = None
+
+        # Lazy import of sounddevice to avoid hard dependency during module import
+        try:
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover
+            raise RuntimeError("sounddevice is required for audio input") from exc
 
         blocksize = int(self.chunk_duration * samplerate)
         with sd.InputStream(
