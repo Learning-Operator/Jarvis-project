@@ -35,7 +35,7 @@ Output = Callable[["LoopEvent"], None]
 
 @dataclass
 class LoopEvent:
-    kind: str                       # "step" | "status" | "advice" | "user" | "finished"
+    kind: str                       # "step" | "status" | "advice" | "user" | "finished" | "warning"
     t: float                        # session time, seconds
     step: int
     text: str = ""
@@ -126,6 +126,12 @@ class LoopEngine:
         else:
             events.append(self._advice(t, "speech", text))
         return self._emit(events, t)
+
+    def on_camera_lost(self, t: float) -> List[LoopEvent]:
+        if not self._started:
+            return []
+        return self._emit([LoopEvent("warning", t, self.pipeline.step,
+                                     "I lost the camera feed. Check the camera connection.", source="rules")], t)
 
     def tick(self, t: float) -> List[LoopEvent]:
         if not self._started or self.finished or t - self._last_activity < self.idle_after:
