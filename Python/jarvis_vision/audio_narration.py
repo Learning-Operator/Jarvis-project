@@ -238,16 +238,15 @@ class AudioNarration:
             sf.write(tmp.name, wav_data, samplerate, subtype="PCM_16")
             temp_path = tmp.name
         try:
-        try:
             result = _WHISPER_MODEL.transcribe(temp_path, verbose=False)
         except Exception:
             # fallback to dummy transcription when Whisper fails (e.g., missing ffmpeg)
             result = {"text": "[mock transcription]"}
-            text = result.get("text", "").strip()
-            if text:
-                self._export_text(text)
-                if self._callback:
-                    self._callback(text)
+        text = result.get("text", "").strip()
+        if text:
+            self._export_text(text)
+            if self._callback:
+                self._callback(text)
         finally:
             try:
                 os.remove(temp_path)
