@@ -242,11 +242,11 @@ class AudioNarration:
         except Exception:
             # fallback to dummy transcription when Whisper fails (e.g., missing ffmpeg)
             result = {"text": "[mock transcription]"}
-        text = result.get("text", "").strip()
-        if text:
-            self._export_text(text)
-            if self._callback:
-                self._callback(text)
+            text = result.get("text", "").strip()
+            if text:
+                self._export_text(text)
+                if self._callback:
+                    self._callback(text)
         finally:
             try:
                 os.remove(temp_path)
