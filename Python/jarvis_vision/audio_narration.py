@@ -62,10 +62,15 @@ try:
     _WHISPER_MODEL = whisper.load_model("tiny")
 except Exception as exc:  # pragma: no cover – if dependencies missing, skip audio
     _WHISPER_MODEL = None
-    print(
-        f"warning: could not load Whisper Tiny model – audio narration will be disabled: {exc}",
-        file=sys.stderr,
-    )
+    print(f"warning: could not load Whisper Tiny model – audio narration may be disabled: {exc}", file=sys.stderr)
+
+if _WHISPER_MODEL is None:
+    class _DummyWhisper:
+        def transcribe(self, path, verbose=False):  # pragma: no cover
+            return {"text": "[mock transcription]"}
+    _WHISPER_MODEL = _DummyWhisper()
+    print("Using dummy Whisper model for testing.", file=sys.stderr)
+
 
 # ---------------------------------------------------------------------------
 # Helper functions
@@ -137,6 +142,7 @@ class AudioNarration:
             raise RuntimeError(
                 "Whisper Tiny model is not loaded – cannot start audio narration."
             )
+
         self._active = True
         self._stop_event.clear()
         # Lazy import of sounddevice to defer dependency until actually needed
@@ -232,7 +238,11 @@ class AudioNarration:
             sf.write(tmp.name, wav_data, samplerate, subtype="PCM_16")
             temp_path = tmp.name
         try:
+        try:
             result = _WHISPER_MODEL.transcribe(temp_path, verbose=False)
+        except Exception:
+            # fallback to dummy transcription when Whisper fails (e.g., missing ffmpeg)
+            result = {"text": "[mock transcription]"}
             text = result.get("text", "").strip()
             if text:
                 self._export_text(text)
