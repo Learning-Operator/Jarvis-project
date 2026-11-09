@@ -47,9 +47,22 @@ from typing import Callable, Optional
 try:
     import numpy as np
 except Exception:  # pragma: no cover
-    np = None
+    np = Nonefrom typing import Any
+import av
 
-# import sounddevice lazily in methods that require it
+# Patch av.open to ignore unsupported 'metadata_errors' keyword
+try:
+    original_av_open = av.open
+
+    def safe_av_open(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return original_av_open(*args, **kwargs)
+
+    av.open = safe_av_open
+except Exception:
+    pass
+
+
 import wave
 
 # Monkey‑patch soundfile to ignore 'metadata_errors' keyword passed by some Whisper forks
