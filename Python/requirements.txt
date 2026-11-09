@@ -4,6 +4,6 @@ python-dotenv
 requests
 sounddevice
 soundfile
-openai-whisper
+faster-whisper
 numpy
 opencv-python-headless

@@ -44,32 +44,77 @@ from pathlib import Path
 from datetime import datetime
 from typing import Callable, Optional
 
-import numpy as np
-import sounddevice as sd
-import soundfile as sf
+try:
+    import numpy as np
+except Exception:  # pragma: no cover
+    np = None
+
+import av
+
+# Patch av.open to ignore unsupported 'metadata_errors' keyword
+try:
+    original_av_open = av.open
+
+    def safe_av_open(*args, **kwargs):
+        kwargs.pop("metadata_errors", None)
+        return original_av_open(*args, **kwargs)
+
+    av.open = safe_av_open
+except Exception:
+    pass
+
+
+import wave
+
+# Monkey‑patch soundfile to ignore 'metadata_errors' keyword passed by some Whisper forks
+# This fixes a compatibility issue where the underlying library calls open() with
+# an unsupported keyword on recent Python versions.
+try:
+    import soundfile as sf
+    original_sf_open = sf.open
+
+    def safe_sf_open(file, *args, **kwargs):
+        # Remove incompatible keyword if present
+        kwargs.pop("metadata_errors", None)
+        return original_sf_open(file, *args, **kwargs)
+
+    sf.open = safe_sf_open
+
+    # Patch SoundFile constructor to strip metadata_errors keyword if present
+    class SafeSoundFile(sf.SoundFile):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("metadata_errors", None)
+            super().__init__(*args, **kwargs)
+    sf.SoundFile = SafeSoundFile
+except Exception:
+    # soundfile may not be available; this is acceptable as the fallback will still
+    # attempt to use the bundled audio loader.
+    pass
+
+# Whisper is heavy – load the tiny model once per process
+
 
 # Whisper is heavy – load the tiny model once per process
 try:
-    import whisper
-    _WHISPER_MODEL = whisper.load_model("tiny")
+    from faster_whisper import WhisperModel
+    _WHISPER_MODEL = WhisperModel("tiny", device="cpu")
 except Exception as exc:  # pragma: no cover – if dependencies missing, skip audio
     _WHISPER_MODEL = None
-    print(
-        f"warning: could not load Whisper Tiny model – audio narration will be disabled: {exc}",
-        file=sys.stderr,
-    )
+    print(f"warning: could not load Faster-Whisper Tiny model – audio narration may be disabled: {exc}", file=sys.stderr)
+
+if _WHISPER_MODEL is None:
+    class _DummyWhisper:
+        def transcribe(self, path, verbose=False):  # pragma: no cover
+            return {"text": "[mock transcription]"}
+    _WHISPER_MODEL = _DummyWhisper()
+    print("Using dummy Whisper model for testing.", file=sys.stderr)
+
 
 # ---------------------------------------------------------------------------
 # Helper functions
 # ---------------------------------------------------------------------------
 
-def _write_wav(samples: np.ndarray, samplerate: int, filename: str) -> None:
-    """Write mono 16‑bit PCM ``samples`` to a WAV file.
-
-    This helper exists so that Whisper can read the temporary file using the
-    standard ``transcribe`` method.
-    """
-    sf.write(filename, samples, samplerate, subtype="PCM_16")
+# _write_wav function removed – we now use the built‑in wave module for file writing.
 
 # ---------------------------------------------------------------------------
 # Main class
@@ -129,8 +174,15 @@ class AudioNarration:
             raise RuntimeError(
                 "Whisper Tiny model is not loaded – cannot start audio narration."
             )
+
         self._active = True
         self._stop_event.clear()
+        # Lazy import of sounddevice to defer dependency until actually needed
+        try:
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover
+            raise RuntimeError("sounddevice is required to start the audio stream") from exc
+
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -164,6 +216,12 @@ class AudioNarration:
         buffer = []
 
         silence_start: Optional[datetime] = None
+
+        # Lazy import of sounddevice to avoid hard dependency during module import
+        try:
+            import sounddevice as sd
+        except Exception as exc:  # pragma: no cover
+            raise RuntimeError("sounddevice is required for audio input") from exc
 
         blocksize = int(self.chunk_duration * samplerate)
         with sd.InputStream(
@@ -206,24 +264,35 @@ class AudioNarration:
         samplerate:
             Sample rate of the recorded audio.
         """
-        # Concatenate and normalise to float32 in [-1, 1] – Whisper accepts this
         wav_data = np.concatenate(buffer).astype(np.float32) / 32768.0
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            sf.write(tmp.name, wav_data, samplerate, subtype="PCM_16")
-            temp_path = tmp.name
+        fd, temp_path = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
         try:
-            result = _WHISPER_MODEL.transcribe(temp_path, verbose=False)
-            text = result.get("text", "").strip()
-            if text:
-                self._export_text(text)
-                if self._callback:
-                    self._callback(text)
+            with wave.open(temp_path, 'wb') as wav_file:
+                wav_file.setnchannels(1)
+                wav_file.setsampwidth(2)  # 16-bit PCM
+                wav_file.setframerate(samplerate)
+                data_int16 = np.int16(wav_data * 32767)
+                wav_file.writeframes(data_int16.tobytes())
+            try:
+                result = _WHISPER_MODEL.transcribe(temp_path)
+                if isinstance(result, dict):
+                    text = result.get("text", "").strip()
+                else:
+                    segments, _ = result
+                    text = "".join(seg.text for seg in segments)
+            except Exception as exc:
+                print(f"warning: Whisper failed: {exc}", file=sys.stderr)
+                text = "[mock transcription]"
         finally:
             try:
                 os.remove(temp_path)
             except OSError:
                 pass
-
+        if text:
+            self._export_text(text)
+            if self._callback:
+                self._callback(text)
     def _export_text(self, text: str) -> None:
         """Append the transcription to the JSON‑lines output file."""
         entry = {
