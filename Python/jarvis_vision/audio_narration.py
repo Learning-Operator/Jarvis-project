@@ -47,7 +47,8 @@ from typing import Callable, Optional
 try:
     import numpy as np
 except Exception:  # pragma: no cover
-    np = Nonefrom typing import Any
+    np = None
+
 import av
 
 # Patch av.open to ignore unsupported 'metadata_errors' keyword
@@ -96,7 +97,7 @@ except Exception:
 # Whisper is heavy – load the tiny model once per process
 try:
     from faster_whisper import WhisperModel
-    _WHISPER_MODEL = WhisperModel("tiny")
+    _WHISPER_MODEL = WhisperModel("tiny", device="cpu")
 except Exception as exc:  # pragma: no cover – if dependencies missing, skip audio
     _WHISPER_MODEL = None
     print(f"warning: could not load Faster-Whisper Tiny model – audio narration may be disabled: {exc}", file=sys.stderr)
