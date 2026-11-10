@@ -1,17 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import "./vision.css";
+import { paintOf, pretty } from "./paint.js";
+import Options from "./Options.jsx";
+import Walkthrough from "./Walkthrough.jsx";
 
-// Colour names the model might use -> something we can paint a dot with.
-const PAINT = {
-  red: "#d8433b", orange: "#e8742a", yellow: "#f2cb32", green: "#3aa655", lime: "#9ccc3c",
-  blue: "#2f66c8", light_blue: "#6fb6e6", dark_blue: "#1f3f86", purple: "#7a4bb0", pink: "#e67aa6",
-  white: "#f4f4ee", black: "#262626", gray: "#9a9a9a", grey: "#9a9a9a", light_gray: "#b9bcbc",
-  dark_gray: "#5b5f62", brown: "#7a4e2d", tan: "#d9c08c", beige: "#d9c08c", cream: "#ecdca8",
-  transparent: "#cfe6ee", clear: "#cfe6ee",
-};
-const paintOf = (c) => PAINT[c] || null;
-
-const pretty = (kind) => kind.replace(/_/g, " ");
 const keyOf = (kind, attrs) =>
   `${kind}|${Object.entries(attrs || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(",")}`;
 const detailOf = (attrs) =>
@@ -103,6 +95,7 @@ export default function VisionPanel() {
   const [result, setResult] = useState(null);
   const [shown, setShown] = useState(0);
   const [hot, setHot] = useState("");
+  const [chosen, setChosen] = useState(null);
   const pileUrl = useObjectUrl(pile);
   const pileIsVideo = pile?.type?.startsWith("video/");
 
@@ -148,6 +141,8 @@ export default function VisionPanel() {
   const cmp = result?.comparison;
   const totalParts = (result?.items || []).reduce((n, i) => n + i.count, 0);
   const buildName = builds.find((b) => b.id === buildId)?.name;
+
+  if (chosen) return <Walkthrough build={chosen} onBack={() => setChosen(null)} />;
 
   const loadingSteps = [
     { id: "a", title: "Sending your photo", detail: "" },
@@ -238,6 +233,8 @@ export default function VisionPanel() {
                   )}
                   <p className="vp-total">{totalParts} parts in {result.items.length} kinds. The bar shows how sure the model is.</p>
                 </section>
+
+                <Options items={result.items} onChoose={setChosen} />
 
                 {cmp && (
                   <section>

@@ -28,6 +28,14 @@ Response: {"items": [{kind, attributes, count, confidence}], "hand_present": boo
            "target_items": [...]}
 
 GET /api/vision/builds: saved builds that can be compared against: [{id, name, parts}]
+GET /api/vision/builds/<id>: one saved build in full (steps and parts), for drawing it in 3D
+
+POST /api/vision/options   (JSON)  {"items": [{kind, attributes, count, confidence}], "generate": bool, "n": 4}
+    "What can I build with these?" Returns
+    {"library": [{id, name, parts, missing, complete, build}],     # saved builds, best fit first
+     "generated": [{id, name, description, parts, warnings, build}],  # model-designed, all checked
+     "notes": [...]}
+    generated is only filled when generate is true (it costs a model call).
 Needs GEMINI_API_KEY in the server's environment.
 """
 from __future__ import annotations
@@ -44,8 +52,10 @@ from flask import Blueprint, current_app, jsonify, request
 
 from .gemini import GeminiError, GeminiRecognizer
 from .inventory import compare, need_from_build
+from .designcheck import check_design
+from .designer import propose_designs
 from .models import BuildSpec, SceneState
-from .perception import to_inventory
+from .perception import InventoryItem, normalize_name as normalize_kind, to_inventory
 from .recognize import recognize_files, vocabulary_of
 from .verifier import verify
 from .video import IMAGE_EXT, VIDEO_EXT, VideoError
@@ -238,3 +248,58 @@ def recognize():
                     "notes": notes, "comparison": comparison, "need_source": need_source,
                     "model": model, "trace": trace, "sightings": sightings,
                     "target_items": [i.to_dict() for i in target_items] if target_items is not None else None})
+
+
+@vision_bp.get("/builds/<build_id>")
+def get_build(build_id):
+    try:
+        return jsonify(_load_build(build_id).to_dict())
+    except FileNotFoundError as exc:
+        return _error(str(exc), 404)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+
+
+def _saved_builds():
+    for path in sorted(BUILDS_DIR.glob("*.json")):
+        try:
+            yield path.stem, BuildSpec.from_dict(json.loads(path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+
+@vision_bp.post("/options")
+def options():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return _error("JSON body with an 'items' list is required", 400)
+    try:
+        have = [InventoryItem(normalize_kind(i["kind"]), dict(i.get("attributes") or {}), int(i.get("count", 1)),
+                              float(i.get("confidence", 1.0))) for i in payload["items"]]
+        n = max(1, min(int(payload.get("n", 4)), 6))
+    except (KeyError, TypeError, ValueError) as exc:
+        return _error(f"invalid items: {exc}", 400)
+
+    library = []
+    for build_id, b in _saved_builds():
+        report = compare(need_from_build(b), have)
+        missing = sum(l.need - l.have for l in report.missing)
+        library.append({"id": build_id, "name": b.name, "parts": len(b.expected_through(len(b.steps))),
+                        "missing": missing, "complete": report.complete, "build": b.to_dict()})
+    library.sort(key=lambda o: (o["missing"], o["name"]))
+
+    generated, notes = [], []
+    if payload.get("generate"):
+        recognizer = current_app.config.get("VISION_RECOGNIZER")
+        if recognizer is None:
+            recognizer = GeminiRecognizer()
+            if not recognizer.api_key:
+                return _error("GEMINI_API_KEY is not set on the server", 503)
+        try:
+            result = propose_designs(have, recognizer, n=n)
+            generated, notes = result.options, result.notes
+        except GeminiError as exc:
+            notes.append(f"Could not ask the model for designs: {exc}")
+        except ValueError as exc:
+            notes.append(f"The model's reply could not be used: {exc}")
+    return jsonify({"library": library, "generated": generated, "notes": notes})

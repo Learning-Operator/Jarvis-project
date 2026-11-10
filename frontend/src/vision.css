@@ -159,3 +159,31 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .vp-box, .vp-scan::after, .vp-trace li, .vp-trace li.live::before { animation: none !important; transition: none !important; }
 }
+
+/* ---------- 3D viewer, options, walkthrough ---------- */
+.vp-3d { position: relative; width: 100%; height: 100%; }
+.vp-3d-host { width: 100%; height: 100%; min-height: 200px; }
+.vp-3d-note { position: absolute; left: 10px; bottom: 6px; margin: 0; font-size: .8rem; color: var(--muted); line-height: 1.3; }
+.vp-frame-3d { height: min(62vh, 560px); min-height: 340px; background: radial-gradient(ellipse at 50% 35%, #25473f, #10231f 75%); line-height: normal; }
+.vp-back { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 6px 0; margin-bottom: 14px; font: inherit; }
+.vp-back:hover { color: var(--bone); }
+.vp-ghost { background: transparent; border: 1.5px solid var(--bone); border-radius: 999px; padding: 10px 22px; cursor: pointer; font-weight: 500; }
+.vp-ghost:hover:not(:disabled) { background: rgba(238, 240, 230, .1); }
+.vp-ghost:disabled { opacity: .45; cursor: not-allowed; }
+.vp-group { font-size: 1.02rem; margin: 20px 0 10px; }
+.vp-options { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 14px; }
+.vp-option { display: grid; grid-template-columns: 180px 1fr; gap: 16px; align-items: stretch; border-top: 1px solid var(--line); padding-top: 14px; }
+.vp-option .vp-3d { height: 170px; border-radius: 6px; background: radial-gradient(ellipse at 50% 35%, #25473f, #10231f 80%); overflow: hidden; }
+.vp-option h3 { font-size: 1.08rem; margin-bottom: 2px; }
+.vp-option-body p { margin: 2px 0; color: var(--muted); font-size: .94rem; }
+.vp-fit.yes { color: var(--mint); } .vp-fit.no { color: var(--coral); }
+.vp-fit span { color: var(--muted); }
+.vp-warn { color: var(--amber) !important; }
+.vp-pick { margin-top: 8px; background: var(--amber); color: #2a1e00; border: 0; border-radius: 999px; padding: 8px 18px; font-weight: 600; cursor: pointer; }
+.vp-pick:hover { filter: brightness(1.08); }
+.vp-stepbar { height: 6px; border-radius: 3px; background: var(--mat); overflow: hidden; margin: 8px 0 16px; }
+.vp-stepbar i { display: block; height: 100%; background: var(--amber); transition: width .25s; }
+.vp-instruction { font-size: 1.1rem; max-width: 52ch; margin: 0 0 6px; }
+.vp-place { margin: 0; padding-left: 1.1em; color: var(--muted); font-size: .94rem; }
+.vp-place li { margin-bottom: 4px; }
+@media (max-width: 560px) { .vp-option { grid-template-columns: 1fr; } .vp-option .vp-3d { height: 200px; } }

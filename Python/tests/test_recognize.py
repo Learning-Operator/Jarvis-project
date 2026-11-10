@@ -290,6 +290,33 @@ class ApiTests(unittest.TestCase):
         names = {b["id"]: b["parts"] for b in self.client.get("/api/vision/builds").get_json()}
         self.assertEqual(names["stacked_bricks"], 7)
 
+    def test_one_saved_build_in_full(self):
+        r = self.client.get("/api/vision/builds/stacked_bricks")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.get_json()["steps"]), 4)
+        self.assertEqual(self.client.get("/api/vision/builds/nope").status_code, 404)
+        self.assertEqual(self.client.get("/api/vision/builds/a.b").status_code, 400)
+
+    def test_options_library_fit_and_generated(self):
+        items = [{"kind": "brick_2x4", "attributes": {"color": "red"}, "count": 2},
+                 {"kind": "brick_2x2", "attributes": {"color": "yellow"}, "count": 2}]
+        r = self.client.post("/api/vision/options", json={"items": items})
+        lib = {o["id"]: o for o in r.get_json()["library"]}
+        self.assertFalse(lib["stacked_bricks"]["complete"])
+        self.assertEqual(lib["stacked_bricks"]["missing"], 3)          # 2 blue 2x4 + the gray plate
+        self.assertEqual(r.get_json()["generated"], [])
+
+        design = {"designs": [{"name": "Wall", "description": "d", "steps": [{"instruction": "i", "adds": [
+            {"kind": "brick_2x4", "color": "red", "x": 0, "y": 0, "layer": 0, "rotation": 0}]}]}]}
+        class Model:
+            api_key = "k"
+            def complete(self, prompt, temperature=0.8):
+                return json.dumps(design)
+        self.app.config["VISION_RECOGNIZER"] = Model()
+        r = self.client.post("/api/vision/options", json={"items": items, "generate": True})
+        self.assertEqual([o["name"] for o in r.get_json()["generated"]], ["Wall"])
+        self.assertEqual(self.client.post("/api/vision/options", json={"nope": 1}).status_code, 400)
+
     def test_errors(self):
         self.app.config["VISION_RECOGNIZER"] = GeminiRecognizer(api_key="k", transport=fake_transport(REPLY))
         self.assertEqual(self.client.post("/api/vision/recognize").status_code, 400)

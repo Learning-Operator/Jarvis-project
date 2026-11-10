@@ -126,23 +126,36 @@ class GeminiRecognizer:
                 self._sleep(self.backoff * (2 ** attempt))
         raise GeminiError("unreachable")  # pragma: no cover
 
-    def recognize(self, image: bytes, mime: str = "image/jpeg",
-                  vocabulary: Optional[Sequence[str]] = None) -> Recognition:
+    def _post(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Send one request: retries, then the optional backup model."""
         if not self.api_key and self._transport is _http_post:
             raise GeminiError("no API key: set GEMINI_API_KEY")
-        body = build_request(image, mime, build_prompt(vocabulary))
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key or ""}
         try:
-            reply = self._call(self.model, headers, body)
+            return self._call(self.model, headers, body)
         except GeminiError as exc:
             if not (exc.retryable and self.fallback_model):
                 raise
             try:
                 reply = self._call(self.fallback_model, headers, body)
                 self.stats["fallback_used"] = True
+                return reply
             except GeminiError as exc2:
                 raise GeminiError(f"{exc} | backup model {self.fallback_model} also failed: {exc2}",
                                   exc.status) from None
+
+    def complete(self, prompt: str, temperature: float = 0.8) -> str:
+        """Text in, JSON text out (no image). Used to ask the model to design things."""
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        return extract_text(self._post(body))
+
+    def recognize(self, image: bytes, mime: str = "image/jpeg",
+                  vocabulary: Optional[Sequence[str]] = None) -> Recognition:
+        if not self.api_key and self._transport is _http_post:
+            raise GeminiError("no API key: set GEMINI_API_KEY")
+        body = build_request(image, mime, build_prompt(vocabulary))
+        reply = self._post(body)
         try:
             return parse_recognition(extract_text(reply))
         except ValueError as exc:
