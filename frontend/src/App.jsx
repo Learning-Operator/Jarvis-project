@@ -1,4 +1,5 @@
 import { useState } from "react";
+import VisionPanel from "./VisionPanel.jsx";
 
 export default function App() {
   const [setId, setSetId] = useState("");
@@ -32,21 +33,27 @@ export default function App() {
 
   return (
     <div>
-      <form onSubmit={handleSubmit}>
-        <input
-          type="text"
-          value={setId}
-          onChange={(event) => setSetId(event.target.value)}
-          placeholder="LEGO set ID"
-          required
-        />
-        <button type="submit">Load instructions</button>
-      </form>
-      {loading && <p>Downloading instructions...</p>}
-      {error && <p>{error}</p>}
-      {pdfs.map((src) => (
-        <iframe key={src} src={src} title={src} width="100%" height="900" />
-      ))}
+      <VisionPanel />
+      <div className="vp-shell" style={{ paddingTop: 0 }}>
+        <details className="vp-instructions">
+          <summary>Download LEGO instructions</summary>
+          <form onSubmit={handleSubmit}>
+            <input
+              type="text"
+              value={setId}
+              onChange={(event) => setSetId(event.target.value)}
+              placeholder="LEGO set ID"
+              required
+            />
+            <button type="submit">Load instructions</button>
+          </form>
+          {loading && <p>Downloading instructions...</p>}
+          {error && <p>{error}</p>}
+          {pdfs.map((src) => (
+            <iframe key={src} src={src} title={src} width="100%" height="900" />
+          ))}
+        </details>
+      </div>
     </div>
   );
 }

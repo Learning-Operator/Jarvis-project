@@ -15,6 +15,28 @@ Request body:
      "build_id": "tiny_tower"          # a file in examples/builds/, OR
      "build": {...BuildSpec...}}       # an inline build spec
 Response: a VerificationResult (see schemas/verification_result.schema.json).
+
+POST /api/vision/recognize   (multipart form)
+    file      : a photo or a short video of the parts you have   (required)
+    target    : optional photo/video of the finished thing; its parts become what is needed
+    build_id  : optional saved build to compare against (ignored if target is given)
+    step      : optional, only the parts needed through this step of the build
+Response: {"items": [{kind, attributes, count, confidence}], "hand_present": bool,
+           "notes": [...], "comparison": {...} | null, "need_source": "target"|"build"|null,
+           "model": str, "trace": [{id, title, detail, ms}],
+           "sightings": [{frame, kind, attributes, confidence, box}],   # box = [ymin,xmin,ymax,xmax] 0..1
+           "target_items": [...]}
+
+GET /api/vision/builds: saved builds that can be compared against: [{id, name, parts}]
+GET /api/vision/builds/<id>: one saved build in full (steps and parts), for drawing it in 3D
+
+POST /api/vision/options   (JSON)  {"items": [{kind, attributes, count, confidence}], "generate": bool, "n": 4}
+    "What can I build with these?" Returns
+    {"library": [{id, name, parts, missing, complete, build}],     # saved builds, best fit first
+     "generated": [{id, name, description, parts, warnings, build}],  # model-designed, all checked
+     "notes": [...]}
+    generated is only filled when generate is true (it costs a model call).
+Needs GEMINI_API_KEY in the server's environment.
 """
 from __future__ import annotations
 
@@ -22,10 +44,21 @@ import json
 import re
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request
+import os
+import tempfile
+import time
 
+from flask import Blueprint, current_app, jsonify, request
+
+from .gemini import GeminiError, GeminiRecognizer
+from .inventory import compare, need_from_build
+from .designcheck import check_design
+from .designer import propose_designs
 from .models import BuildSpec, SceneState
+from .perception import InventoryItem, normalize_name as normalize_kind, to_inventory
+from .recognize import recognize_files, vocabulary_of
 from .verifier import verify
+from .video import IMAGE_EXT, VIDEO_EXT, VideoError
 
 vision_bp = Blueprint("vision", __name__, url_prefix="/api/vision")
 
@@ -67,3 +100,206 @@ def verify_step():
     except ValueError as exc:  # e.g. scene and build are from different domains
         return _error(str(exc), 400)
     return jsonify(result.to_dict())
+
+
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+
+
+def _load_build(build_id: str):
+    if not _SAFE_ID.match(build_id):
+        raise ValueError("invalid build_id")
+    path = BUILDS_DIR / f"{build_id}.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"unknown build_id: {build_id}")
+    return BuildSpec.from_dict(json.loads(path.read_text()))
+
+
+@vision_bp.get("/builds")
+def list_builds():
+    out = []
+    for path in sorted(BUILDS_DIR.glob("*.json")):
+        try:
+            b = BuildSpec.from_dict(json.loads(path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        out.append({"id": path.stem, "name": b.name, "parts": len(b.expected_through(len(b.steps)))})
+    return jsonify(out)
+
+
+def _read_upload(storage, what: str):
+    ext = os.path.splitext(storage.filename or "")[1].lower()
+    if ext not in IMAGE_EXT | VIDEO_EXT:
+        raise ValueError(f"unsupported {what} file type {ext or '(none)'}")
+    data = storage.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise OverflowError(f"{what} file too large (40 MB max)")
+    return data, ext
+
+
+def _size(n: int) -> str:
+    return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
+
+
+def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str):
+    """Recognize one upload, appending the real steps taken to ``trace``."""
+    kind = "video" if ext in VIDEO_EXT else "photo"
+    before = dict(getattr(recognizer, "stats", {}) or {})
+    t0 = time.perf_counter()
+    with tempfile.NamedTemporaryFile(suffix=ext) as tmp:
+        tmp.write(data)
+        tmp.flush()
+        recs, sources = recognize_files([tmp.name], recognizer, frames=6, vocabulary=vocabulary)
+    ms = int((time.perf_counter() - t0) * 1000)
+    st = getattr(recognizer, "stats", {}) or {}
+    calls = st.get("calls", 0) - before.get("calls", 0)
+    retries = st.get("retries", 0) - before.get("retries", 0)
+    model = st.get("model") or getattr(recognizer, "model", "the vision model")
+    trace.append({"id": f"{label}-received", "title": f"Got the {label} {kind}",
+                  "detail": f"{_size(len(data))}", "ms": None})
+    if kind == "video":
+        trace.append({"id": f"{label}-frames", "title": "Picked frames from the video",
+                      "detail": f"{len(recs)} evenly spaced stills", "ms": None})
+    detail = f"{model}: {calls} request{'s' if calls != 1 else ''}"
+    if retries:
+        detail += f", {retries} retried because the model was busy"
+    if st.get("fallback_used"):
+        detail += ", used the backup model"
+    trace.append({"id": f"{label}-model", "title": "Asked the vision model what it sees",
+                  "detail": detail, "ms": ms})
+    return recs, model
+
+
+@vision_bp.post("/recognize")
+def recognize():
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return _error("a 'file' upload (photo or video) is required", 400)
+    try:
+        data, ext = _read_upload(upload, "photo")
+        target_up = request.files.get("target")
+        target = _read_upload(target_up, "target") if target_up is not None and target_up.filename else None
+    except OverflowError as exc:
+        return _error(str(exc), 413)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+
+    build = None
+    try:
+        if request.form.get("build_id") and target is None:
+            build = _load_build(request.form["build_id"])
+        step = int(request.form["step"]) if request.form.get("step") else None
+    except FileNotFoundError as exc:
+        return _error(str(exc), 404)
+    except (ValueError, KeyError, TypeError) as exc:
+        return _error(f"invalid request: {exc}", 400)
+
+    recognizer = current_app.config.get("VISION_RECOGNIZER")
+    if recognizer is None:
+        recognizer = GeminiRecognizer()
+        if not recognizer.api_key:
+            return _error("GEMINI_API_KEY is not set on the server", 503)
+
+    trace: list = []
+    try:
+        need = None
+        target_items = None
+        vocabulary = vocabulary_of(build) if build else None
+        if target is not None:
+            t_recs, _ = _run(target[0], target[1], recognizer, None, trace, "target")
+            target_items, _ = to_inventory(t_recs)
+            need = target_items
+            vocabulary = sorted({i.kind for i in target_items}) or None
+            trace.append({"id": "target-list", "title": "Listed the parts in the finished build",
+                          "detail": f"{sum(i.count for i in target_items)} parts visible; anything hidden inside can't be seen",
+                          "ms": None})
+        recs, model = _run(data, ext, recognizer, vocabulary, trace, "pile")
+    except GeminiError as exc:
+        return _error(str(exc), 502)
+    except (VideoError, ValueError, OSError) as exc:
+        return _error(str(exc), 400)
+
+    t0 = time.perf_counter()
+    have, notes = to_inventory(recs)
+    skipped = sum(1 for r in recs for n in r.notes if "skipped" in n)
+    seen = sum(len(r.observations) for r in recs)
+    trace.append({"id": "parse", "title": "Read the model's answer",
+                  "detail": f"{seen} sightings" + (f", {skipped} unusable ones skipped" if skipped else ""),
+                  "ms": None})
+    trace.append({"id": "merge", "title": "Combined sightings into a parts list",
+                  "detail": f"{sum(i.count for i in have)} parts of {len(have)} kinds"
+                            + (f"; ignored {len(notes)} low-confidence guess{'es' if len(notes) != 1 else ''}" if notes else ""),
+                  "ms": int((time.perf_counter() - t0) * 1000)})
+
+    comparison = need_source = None
+    if need is None and build is not None:
+        need, need_source = need_from_build(build, step), "build"
+    elif need is not None:
+        need_source = "target"
+    if need is not None:
+        report = compare(need, have)
+        comparison = report.to_dict()
+        trace.append({"id": "compare", "title": "Compared with what the build needs",
+                      "detail": "you have everything" if report.complete
+                                else f"missing {sum(l.need - l.have for l in report.missing)} part(s)",
+                      "ms": None})
+    sightings = [{"frame": f, **o.to_dict()} for f, r in enumerate(recs) for o in r.observations][:300]
+    return jsonify({"items": [i.to_dict() for i in have],
+                    "hand_present": any(r.hand_present for r in recs),
+                    "notes": notes, "comparison": comparison, "need_source": need_source,
+                    "model": model, "trace": trace, "sightings": sightings,
+                    "target_items": [i.to_dict() for i in target_items] if target_items is not None else None})
+
+
+@vision_bp.get("/builds/<build_id>")
+def get_build(build_id):
+    try:
+        return jsonify(_load_build(build_id).to_dict())
+    except FileNotFoundError as exc:
+        return _error(str(exc), 404)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+
+
+def _saved_builds():
+    for path in sorted(BUILDS_DIR.glob("*.json")):
+        try:
+            yield path.stem, BuildSpec.from_dict(json.loads(path.read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+
+
+@vision_bp.post("/options")
+def options():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return _error("JSON body with an 'items' list is required", 400)
+    try:
+        have = [InventoryItem(normalize_kind(i["kind"]), dict(i.get("attributes") or {}), int(i.get("count", 1)),
+                              float(i.get("confidence", 1.0))) for i in payload["items"]]
+        n = max(1, min(int(payload.get("n", 4)), 6))
+    except (KeyError, TypeError, ValueError) as exc:
+        return _error(f"invalid items: {exc}", 400)
+
+    library = []
+    for build_id, b in _saved_builds():
+        report = compare(need_from_build(b), have)
+        missing = sum(l.need - l.have for l in report.missing)
+        library.append({"id": build_id, "name": b.name, "parts": len(b.expected_through(len(b.steps))),
+                        "missing": missing, "complete": report.complete, "build": b.to_dict()})
+    library.sort(key=lambda o: (o["missing"], o["name"]))
+
+    generated, notes = [], []
+    if payload.get("generate"):
+        recognizer = current_app.config.get("VISION_RECOGNIZER")
+        if recognizer is None:
+            recognizer = GeminiRecognizer()
+            if not recognizer.api_key:
+                return _error("GEMINI_API_KEY is not set on the server", 503)
+        try:
+            result = propose_designs(have, recognizer, n=n)
+            generated, notes = result.options, result.notes
+        except GeminiError as exc:
+            notes.append(f"Could not ask the model for designs: {exc}")
+        except ValueError as exc:
+            notes.append(f"The model's reply could not be used: {exc}")
+    return jsonify({"library": library, "generated": generated, "notes": notes})

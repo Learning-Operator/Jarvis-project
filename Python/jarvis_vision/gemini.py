@@ -1,0 +1,162 @@
+"""Ask Gemini what is in an image.
+
+Uses the standard ``generateContent`` REST call with the image sent inline.
+No SDK needed (standard library only). Set GEMINI_API_KEY in the environment
+(or a .env file the CLI/server loads).
+
+NOT YET RUN AGAINST THE REAL API: the request follows the documented generateContent
+shape, but this was written without an API key. If the first real call fails,
+GeminiError carries the server's own message; fix the request here, nowhere else.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Callable, Dict, Optional, Sequence
+
+from .perception import Recognition, parse_recognition
+
+DEFAULT_MODEL = "gemini-3.8-flash"
+ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+Transport = Callable[[str, Dict[str, str], Dict[str, Any]], Dict[str, Any]]
+
+
+class GeminiError(RuntimeError):
+    def __init__(self, message: str, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.status = status  # HTTP status when the server answered
+
+    @property
+    def retryable(self) -> bool:
+        """Overloaded / rate limited / server hiccup: worth trying again."""
+        return self.status in (429, 500, 502, 503, 504)
+
+
+def build_prompt(vocabulary: Optional[Sequence[str]] = None) -> str:
+    lines = [
+        "You are the eyes of a build-assistant. Look at the image and list every distinct",
+        "physical part or component you can see, ONE entry per individual object.",
+        "Do not guess at parts that are hidden or out of frame, and do not merge several",
+        "objects into one entry.",
+        "",
+        "Reply with JSON only, in exactly this shape:",
+        '{"hand_present": false,',
+        ' "items": [{"kind": "...", "attributes": {"color": "..."},',
+        '            "confidence": 0.0, "box": [ymin, xmin, ymax, xmax]}]}',
+        "- kind: a short lowercase name with underscores (for example brick_2x4, screw, resistor).",
+        "- For bricks, plates, tiles and similar studded parts, put the stud dimensions IN the kind,",
+        "  smaller number first: brick_2x4, plate_1x8, tile_2x2 (not a separate size attribute).",
+        "- attributes: anything else that tells two parts of the same kind apart (color, value).",
+        "- confidence: your honest probability from 0 to 1 that kind and attributes are right.",
+        "- box: integers 0 to 1000, normalized to the image, as [ymin, xmin, ymax, xmax].",
+        "- hand_present: true if a human hand is touching or covering the parts.",
+    ]
+    if vocabulary:
+        lines += ["", "Use these exact kind names whenever a part matches one of them:",
+                  ", ".join(vocabulary) + ".",
+                  "If something fits none of them, still list it under your own short name."]
+    return "\n".join(lines)
+
+
+def build_request(image: bytes, mime: str, prompt: str) -> Dict[str, Any]:
+    return {
+        "contents": [{"role": "user", "parts": [
+            {"text": prompt},
+            {"inline_data": {"mime_type": mime, "data": base64.b64encode(image).decode("ascii")}},
+        ]}],
+        "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
+    }
+
+
+def _http_post(url: str, headers: Dict[str, str], body: Dict[str, Any], timeout: float = 90.0) -> Dict[str, Any]:
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode(errors="replace")[:500]
+        raise GeminiError(f"Gemini returned HTTP {exc.code}: {detail}", exc.code) from None
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise GeminiError(f"could not reach Gemini: {exc}") from None
+
+
+def extract_text(response: Dict[str, Any]) -> str:
+    cands = response.get("candidates") or []
+    if not cands:
+        block = (response.get("promptFeedback") or {}).get("blockReason")
+        raise GeminiError(f"Gemini returned no answer" + (f" (blocked: {block})" if block else ""))
+    parts = (cands[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    if not text.strip():
+        raise GeminiError(f"Gemini's answer had no text (finish reason: {cands[0].get('finishReason')})")
+    return text
+
+
+class GeminiRecognizer:
+    def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None,
+                 transport: Optional[Transport] = None, retries: int = 4,
+                 backoff: float = 2.0, sleep: Callable[[float], None] = time.sleep,
+                 fallback_model: Optional[str] = None) -> None:
+        self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
+        # Optional second model to try if the first stays overloaded (set GEMINI_FALLBACK_MODEL).
+        self.fallback_model = fallback_model or os.environ.get("GEMINI_FALLBACK_MODEL")
+        self._transport = transport or _http_post
+        self.retries, self.backoff, self._sleep = retries, backoff, sleep
+        # What happened during the most recent work, for showing the process to the user.
+        self.stats: Dict[str, Any] = {"calls": 0, "retries": 0, "model": None, "fallback_used": False}
+
+    def _call(self, model: str, headers: Dict[str, str], body: Dict[str, Any]) -> Dict[str, Any]:
+        """Call one model, retrying temporary failures with growing pauses (2s, 4s, 8s...)."""
+        for attempt in range(self.retries + 1):
+            self.stats["calls"] += 1
+            try:
+                reply = self._transport(ENDPOINT.format(model=model), headers, body)
+                self.stats["model"] = model
+                return reply
+            except GeminiError as exc:
+                if not exc.retryable or attempt == self.retries:
+                    raise
+                self.stats["retries"] += 1
+                self._sleep(self.backoff * (2 ** attempt))
+        raise GeminiError("unreachable")  # pragma: no cover
+
+    def _post(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Send one request: retries, then the optional backup model."""
+        if not self.api_key and self._transport is _http_post:
+            raise GeminiError("no API key: set GEMINI_API_KEY")
+        headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key or ""}
+        try:
+            return self._call(self.model, headers, body)
+        except GeminiError as exc:
+            if not (exc.retryable and self.fallback_model):
+                raise
+            try:
+                reply = self._call(self.fallback_model, headers, body)
+                self.stats["fallback_used"] = True
+                return reply
+            except GeminiError as exc2:
+                raise GeminiError(f"{exc} | backup model {self.fallback_model} also failed: {exc2}",
+                                  exc.status) from None
+
+    def complete(self, prompt: str, temperature: float = 0.8) -> str:
+        """Text in, JSON text out (no image). Used to ask the model to design things."""
+        body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        return extract_text(self._post(body))
+
+    def recognize(self, image: bytes, mime: str = "image/jpeg",
+                  vocabulary: Optional[Sequence[str]] = None) -> Recognition:
+        if not self.api_key and self._transport is _http_post:
+            raise GeminiError("no API key: set GEMINI_API_KEY")
+        body = build_request(image, mime, build_prompt(vocabulary))
+        reply = self._post(body)
+        try:
+            return parse_recognition(extract_text(reply))
+        except ValueError as exc:
+            raise GeminiError(str(exc)) from None
