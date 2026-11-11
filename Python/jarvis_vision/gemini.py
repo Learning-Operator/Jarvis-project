@@ -36,8 +36,27 @@ class GeminiError(RuntimeError):
         """Overloaded / rate limited / server hiccup: worth trying again."""
         return self.status in (429, 500, 502, 503, 504)
 
+    @property
+    def quota_exhausted(self) -> bool:
+        """A per-day quota is spent: retrying the same model cannot help until it resets."""
+        text = str(self).lower()
+        return self.status == 429 and ("perday" in text or "per day" in text or "requests per day" in text)
 
-def build_prompt(vocabulary: Optional[Sequence[str]] = None) -> str:
+    def friendly(self) -> str:
+        """One plain sentence for the screen instead of the raw HTTP reply."""
+        text = str(self).lower()
+        if "perday" in text or "per day" in text:
+            return ("Gemini's daily limit for this key is used up. It resets around midnight Pacific. "
+                    "You can also turn on billing, or set GEMINI_MODEL to a model you have not used today.")
+        if self.status == 503 or "high demand" in text or "overloaded" in text:
+            return "Gemini is overloaded right now. Try again in a minute."
+        if self.status == 429:
+            return "Gemini is rate limiting this key. Wait a minute and try again."
+        msg = str(self)
+        return msg if len(msg) <= 300 else msg[:297] + "..."
+
+
+def build_prompt(vocabulary: Optional[Sequence[str]] = None, hint: Optional[str] = None) -> str:
     lines = [
         "You are the eyes of a build-assistant. Look at the image and list every distinct",
         "physical part or component you can see, ONE entry per individual object.",
@@ -49,13 +68,16 @@ def build_prompt(vocabulary: Optional[Sequence[str]] = None) -> str:
         ' "items": [{"kind": "...", "attributes": {"color": "..."},',
         '            "confidence": 0.0, "box": [ymin, xmin, ymax, xmax]}]}',
         "- kind: a short lowercase name with underscores (for example brick_2x4, screw, resistor).",
-        "- For bricks, plates, tiles and similar studded parts, put the stud dimensions IN the kind,",
-        "  smaller number first: brick_2x4, plate_1x8, tile_2x2 (not a separate size attribute).",
         "- attributes: anything else that tells two parts of the same kind apart (color, value).",
         "- confidence: your honest probability from 0 to 1 that kind and attributes are right.",
         "- box: integers 0 to 1000, normalized to the image, as [ymin, xmin, ymax, xmax].",
         "- hand_present: true if a human hand is touching or covering the parts.",
     ]
+    if hint is None:                       # callers that name no domain get the original LEGO behaviour
+        from .adapters import LEGO
+        hint = LEGO.hint
+    if hint:
+        lines += ["", hint]
     if vocabulary:
         lines += ["", "Use these exact kind names whenever a part matches one of them:",
                   ", ".join(vocabulary) + ".",
@@ -120,7 +142,7 @@ class GeminiRecognizer:
                 self.stats["model"] = model
                 return reply
             except GeminiError as exc:
-                if not exc.retryable or attempt == self.retries:
+                if not exc.retryable or exc.quota_exhausted or attempt == self.retries:
                     raise
                 self.stats["retries"] += 1
                 self._sleep(self.backoff * (2 ** attempt))
@@ -150,11 +172,15 @@ class GeminiRecognizer:
                 "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
         return extract_text(self._post(body))
 
+    def ask_about_image(self, image: bytes, mime: str, prompt: str) -> str:
+        """A free-form question about one photo; JSON text back (used by the step check)."""
+        return extract_text(self._post(build_request(image, mime, prompt)))
+
     def recognize(self, image: bytes, mime: str = "image/jpeg",
-                  vocabulary: Optional[Sequence[str]] = None) -> Recognition:
+                  vocabulary: Optional[Sequence[str]] = None, hint: Optional[str] = None) -> Recognition:
         if not self.api_key and self._transport is _http_post:
             raise GeminiError("no API key: set GEMINI_API_KEY")
-        body = build_request(image, mime, build_prompt(vocabulary))
+        body = build_request(image, mime, build_prompt(vocabulary, hint))
         reply = self._post(body)
         try:
             return parse_recognition(extract_text(reply))

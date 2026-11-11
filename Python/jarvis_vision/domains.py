@@ -68,7 +68,30 @@ class LegoDomain(Domain):
         return abs(a[0] - b[0]) + abs(a[1] - b[1]) + 2 * abs(a[2] - b[2])
 
 
-DOMAINS: Dict[str, Domain] = {"generic": Domain(), "lego": LegoDomain()}
+class BreadboardDomain(Domain):
+    """Location is (column, row) of a hole on a solderless breadboard; exact match only."""
+
+    name = "breadboard"
+
+
+class AnythingDomain(Domain):
+    """Open-ended tools and parts: locations carry no meaning, so any two match."""
+
+    name = "anything"
+
+    def same_location(self, a, b):
+        return True
+
+
+class SolidsDomain(Domain):
+    """Free 3D placement in centimetres (x, y, z); locations within a centimetre count as the same place."""
+
+    name = "objects3d"
+    location_tolerance = 1.0
+
+
+DOMAINS: Dict[str, Domain] = {"objects3d": SolidsDomain(), "generic": Domain(), "lego": LegoDomain(), "breadboard": BreadboardDomain(),
+                              "anything": AnythingDomain()}
 
 
 def get_domain(name: str) -> Domain:

@@ -26,7 +26,8 @@ from .video import IMAGE_EXT, MIME, VIDEO_EXT, VideoError, sample_frames
 
 
 def recognize_files(paths: Sequence[str], recognizer: GeminiRecognizer, frames: int = 6,
-                    vocabulary: Optional[Sequence[str]] = None) -> Tuple[List[Recognition], List[str]]:
+                    vocabulary: Optional[Sequence[str]] = None,
+                    hint: Optional[str] = None) -> Tuple[List[Recognition], List[str]]:
     """One Recognition per image, and per sampled frame for videos."""
     recs: List[Recognition] = []
     sources: List[str] = []
@@ -34,10 +35,10 @@ def recognize_files(paths: Sequence[str], recognizer: GeminiRecognizer, frames: 
         ext = Path(p).suffix.lower()
         if ext in VIDEO_EXT:
             for i, jpg in enumerate(sample_frames(p, frames)):
-                recs.append(recognizer.recognize(jpg, "image/jpeg", vocabulary))
+                recs.append(recognizer.recognize(jpg, "image/jpeg", vocabulary, hint))
                 sources.append(f"{Path(p).name} frame {i + 1}")
         elif ext in IMAGE_EXT:
-            recs.append(recognizer.recognize(Path(p).read_bytes(), MIME[ext], vocabulary))
+            recs.append(recognizer.recognize(Path(p).read_bytes(), MIME[ext], vocabulary, hint))
             sources.append(Path(p).name)
         else:
             raise ValueError(f"unsupported file type: {p}")

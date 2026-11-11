@@ -1,12 +1,14 @@
 import { useState } from "react";
-import BuildViewer from "./BuildViewer.jsx";
+import Viewer from "./Viewer.jsx";
 import { paintOf, pretty } from "./paint.js";
+import { placeText } from "./describe.js";
+import CheckWork from "./CheckWork.jsx";
 
 function grab(adds) {
   const counts = new Map();
   adds.forEach((e) => {
     const k = `${e.attributes?.color || ""}|${e.kind}`;
-    counts.set(k, (counts.get(k) || 0) + 1);
+    counts.set(k, (counts.get(k) || 0) + (Number(e.attributes?.count) || 1));
   });
   return [...counts].map(([k, n]) => { const [color, kind] = k.split("|"); return { color, kind, n }; });
 }
@@ -19,11 +21,11 @@ export default function Walkthrough({ build, onBack }) {
   return (
     <div className="vp-shell">
       <button type="button" className="vp-back" onClick={onBack}>Back to options</button>
-      <header className="vp-head"><h1>{build.name}</h1><p>{steps.length} steps. Drag the model to look around it.</p></header>
+      <header className="vp-head"><h1>{build.name}</h1><p>{steps.length} steps.{build.domain === "breadboard" || build.domain === "anything" ? "" : " Drag the model to look around it."}</p></header>
       <div className="vp-work">
         <div className="vp-stage">
-          <div className="vp-frame vp-frame-3d"><BuildViewer build={build} step={step.index} label={`Model after step ${step.index}`} /></div>
-          <p className="vp-caption">The part added in this step is outlined in amber.</p>
+          <div className="vp-frame vp-frame-3d"><Viewer build={build} step={step.index} label={`Model after step ${step.index}`} /></div>
+          <p className="vp-caption">{build.domain === "anything" ? "The parts this step uses are outlined. Dashed ones are not in your photo." : "The part added in this step is outlined in amber."}</p>
         </div>
         <div className="vp-col">
           <section>
@@ -42,15 +44,13 @@ export default function Walkthrough({ build, onBack }) {
                 </li>
               ))}
             </ul>
-            <h3 className="vp-group">Place</h3>
+            {build.domain !== "anything" && <h3 className="vp-group">Place</h3>}
             <ul className="vp-place">
-              {step.adds.map((e, k) => (
-                <li key={k}>
-                  {e.attributes?.color ? `${pretty(e.attributes.color)} ` : ""}{pretty(e.kind)}: column {e.location[0]}, row {e.location[1]}, {e.location[2] === 0 ? "on the table" : `${e.location[2]} plate${e.location[2] === 1 ? "" : "s"} up`}
-                  {e.orientation ? `, turned ${e.orientation} degrees` : ""}
-                </li>
+              {build.domain !== "anything" && step.adds.map((e, k) => (
+                <li key={k}>{placeText(e, build.domain)}</li>
               ))}
             </ul>
+            <CheckWork key={step.index} build={build} step={step.index} />
             <div className="vp-actions" style={{ marginTop: 22, marginBottom: 0 }}>
               <button type="button" className="vp-ghost" onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>Previous step</button>
               <button type="button" className="vp-go" onClick={() => (last ? onBack() : setI(i + 1))}>{last ? "Finish" : "Next step"}</button>

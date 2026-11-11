@@ -4,6 +4,8 @@ import { paintOf, pretty } from "./paint.js";
 import Options from "./Options.jsx";
 import Walkthrough from "./Walkthrough.jsx";
 
+const DOMAINS = [{ id: "objects3d", label: "Anything: 3D build (stack & balance)" }, { id: "anything", label: "Anything: ideas with text steps" }, { id: "lego", label: "LEGO" }, { id: "breadboard", label: "Electronics (breadboard)" }];
+
 const keyOf = (kind, attrs) =>
   `${kind}|${Object.entries(attrs || {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(",")}`;
 const detailOf = (attrs) =>
@@ -96,6 +98,7 @@ export default function VisionPanel() {
   const [shown, setShown] = useState(0);
   const [hot, setHot] = useState("");
   const [chosen, setChosen] = useState(null);
+  const [domain, setDomain] = useState("objects3d");
   const pileUrl = useObjectUrl(pile);
   const pileIsVideo = pile?.type?.startsWith("video/");
 
@@ -123,6 +126,7 @@ export default function VisionPanel() {
       form.append("file", pile);
       if (target) form.append("target", target);
       else if (buildId) form.append("build_id", buildId);
+      if (!buildId || target) form.append("domain", domain);
       const response = await fetch("/api/vision/recognize", { method: "POST", body: form });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
@@ -161,6 +165,12 @@ export default function VisionPanel() {
           <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={setPile} />
           <Drop title="What you are building (optional)" hint="A photo of the finished thing" file={target} onFile={setTarget} />
         </div>
+        <label className="vp-build vp-domain">
+          What are you working with?
+          <select value={domain} onChange={(e) => setDomain(e.target.value)}>
+            {DOMAINS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+          </select>
+        </label>
         <div className="vp-actions">
           <button className="vp-go" type="submit" disabled={!pile || loading}>{loading ? "Looking…" : "Check my parts"}</button>
           <label className="vp-build">
@@ -234,7 +244,7 @@ export default function VisionPanel() {
                   <p className="vp-total">{totalParts} parts in {result.items.length} kinds. The bar shows how sure the model is.</p>
                 </section>
 
-                <Options items={result.items} onChoose={setChosen} />
+                <Options items={result.items} domain={result.domain || domain} onChoose={setChosen} />
 
                 {cmp && (
                   <section>

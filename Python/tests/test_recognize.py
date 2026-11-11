@@ -136,6 +136,28 @@ class GeminiTests(unittest.TestCase):
     def setUp(self):
         _isolate_env(self)
 
+    def test_daily_quota_is_not_retried_and_reads_plainly(self):
+        calls = []
+        quota = ('{"error": {"code": 429, "message": "You exceeded your current quota. '
+                 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, '
+                 'generate_content_free_tier_requests per day limit"}}')
+        def t(url, headers, body):
+            calls.append(url)
+            raise GeminiError(quota, 429)
+        rec = GeminiRecognizer(api_key="k", transport=t, model="a", fallback_model="b", retries=3, sleep=lambda s: None)
+        with self.assertRaises(GeminiError) as ctx:
+            rec.complete("hi")
+        self.assertEqual(len(calls), 2)                    # one try on each model, no retries
+        self.assertTrue(ctx.exception.quota_exhausted)
+        self.assertIn("daily limit", ctx.exception.friendly())
+        self.assertNotIn("{", ctx.exception.friendly())
+
+    def test_friendly_messages(self):
+        self.assertIn("overloaded", GeminiError('{"code": 503, "message": "high demand"}', 503).friendly())
+        self.assertIn("rate limiting", GeminiError("slow down", 429).friendly())
+        self.assertFalse(GeminiError("slow down", 429).quota_exhausted)
+        self.assertEqual(GeminiError("odd", 400).friendly(), "odd")
+
     def test_request_shape_and_result(self):
         t = fake_transport(REPLY)
         rec = GeminiRecognizer(api_key="k", transport=t).recognize(b"IMG", "image/png", ["brick_2x4"])
@@ -316,6 +338,46 @@ class ApiTests(unittest.TestCase):
         r = self.client.post("/api/vision/options", json={"items": items, "generate": True})
         self.assertEqual([o["name"] for o in r.get_json()["generated"]], ["Wall"])
         self.assertEqual(self.client.post("/api/vision/options", json={"nope": 1}).status_code, 400)
+
+    def test_domain_picks_library_prompt_and_generator(self):
+        items = [{"kind": "resistor", "attributes": {"value": "220ohm"}, "count": 1},
+                 {"kind": "led", "attributes": {"color": "red"}, "count": 1},
+                 {"kind": "battery", "attributes": {}, "count": 1}]
+        body = self.client.post("/api/vision/options", json={"items": items, "domain": "breadboard"}).get_json()
+        self.assertEqual([o["id"] for o in body["library"]], ["led_breadboard"])
+        self.assertTrue(body["library"][0]["complete"])             # polarity/leg positions don't count as parts
+        self.assertEqual(body["domain"], "breadboard")
+        self.assertIn("lego", body["domains"])
+        lego = self.client.post("/api/vision/options", json={"items": items}).get_json()
+        self.assertNotIn("led_breadboard", [o["id"] for o in lego["library"]])
+
+        seen = []
+        class Model:
+            api_key = "k"
+            def complete(self, prompt, temperature=0.8):
+                seen.append(prompt)
+                return json.dumps({"designs": [{"name": "Glow", "description": "d", "steps": [
+                    {"instruction": "a", "adds": [{"kind": "resistor", "value": "220ohm", "col": 5, "row": 2}]},
+                    {"instruction": "b", "adds": [{"kind": "led", "color": "red", "col": 8, "row": 3, "anode": "left"}]},
+                    {"instruction": "c", "adds": [{"kind": "battery", "col": 5, "row": 0, "to_col": 9, "to_row": 0}]}]}]})
+        self.app.config["VISION_RECOGNIZER"] = Model()
+        got = self.client.post("/api/vision/options", json={"items": items, "domain": "breadboard", "generate": True}).get_json()
+        self.assertEqual([o["name"] for o in got["generated"]], ["Glow"])
+        self.assertEqual(got["generated"][0]["build"]["domain"], "breadboard")
+        self.assertIn("breadboard", seen[0])
+
+    def test_recognize_sends_the_domain_hint(self):
+        prompts = []
+        def transport(url, headers, body):
+            prompts.append(body["contents"][0]["parts"][0]["text"])
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps({"hand_present": False, "items": []})}]}}]}
+        self.app.config["VISION_RECOGNIZER"] = GeminiRecognizer(api_key="k", transport=transport)
+        body = self.post(domain="breadboard").get_json()
+        self.assertEqual(body["domain"], "breadboard")
+        self.assertIn("resistor, led, wire, battery", prompts[0])
+        self.assertNotIn("stud dimensions", prompts[0])
+        self.post()
+        self.assertIn("stud dimensions", prompts[1])                # default stays LEGO
 
     def test_errors(self):
         self.app.config["VISION_RECOGNIZER"] = GeminiRecognizer(api_key="k", transport=fake_transport(REPLY))

@@ -1,0 +1,29 @@
+{
+  "schema_version": "0.2.0",
+  "domain": "breadboard",
+  "build_id": "led_breadboard",
+  "name": "LED with a resistor on a breadboard",
+  "steps": [
+    {
+      "index": 1,
+      "instruction": "Put the 220 ohm resistor in the top half of the board: one leg in column 5 and the other in column 8, row 2.",
+      "adds": [
+        {"kind": "resistor", "attributes": {"value": "220ohm"}, "location": [5, 2], "orientation": null}
+      ]
+    },
+    {
+      "index": 2,
+      "instruction": "Put the red LED in row 3: long leg in column 8 (same strip as the resistor), short leg in column 9.",
+      "adds": [
+        {"kind": "led", "attributes": {"color": "red", "anode": "left"}, "location": [8, 3], "orientation": null}
+      ]
+    },
+    {
+      "index": 3,
+      "instruction": "Connect the battery: plus lead to column 5, row 0, and minus lead to column 9, row 0.",
+      "adds": [
+        {"kind": "battery", "attributes": {"to_col": 9, "to_row": 0}, "location": [5, 0], "orientation": null}
+      ]
+    }
+  ]
+}

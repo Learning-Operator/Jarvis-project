@@ -53,12 +53,15 @@ from flask import Blueprint, current_app, jsonify, request
 from .gemini import GeminiError, GeminiRecognizer
 from .inventory import compare, need_from_build
 from .designcheck import check_design
+from .adapters import get_adapter, known_domains
 from .designer import propose_designs
+from .solid import estimate_sizes
+from .stepcheck import check_step
 from .models import BuildSpec, SceneState
 from .perception import InventoryItem, normalize_name as normalize_kind, to_inventory
 from .recognize import recognize_files, vocabulary_of
 from .verifier import verify
-from .video import IMAGE_EXT, VIDEO_EXT, VideoError
+from .video import IMAGE_EXT, MIME, VIDEO_EXT, VideoError
 
 vision_bp = Blueprint("vision", __name__, url_prefix="/api/vision")
 
@@ -140,7 +143,7 @@ def _size(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
 
 
-def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str):
+def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str, hint=None):
     """Recognize one upload, appending the real steps taken to ``trace``."""
     kind = "video" if ext in VIDEO_EXT else "photo"
     before = dict(getattr(recognizer, "stats", {}) or {})
@@ -148,7 +151,7 @@ def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str)
     with tempfile.NamedTemporaryFile(suffix=ext) as tmp:
         tmp.write(data)
         tmp.flush()
-        recs, sources = recognize_files([tmp.name], recognizer, frames=6, vocabulary=vocabulary)
+        recs, sources = recognize_files([tmp.name], recognizer, frames=6, vocabulary=vocabulary, hint=hint)
     ms = int((time.perf_counter() - t0) * 1000)
     st = getattr(recognizer, "stats", {}) or {}
     calls = st.get("calls", 0) - before.get("calls", 0)
@@ -199,22 +202,23 @@ def recognize():
         if not recognizer.api_key:
             return _error("GEMINI_API_KEY is not set on the server", 503)
 
+    adapter = get_adapter(request.form.get("domain") or (build.domain if build else None))
     trace: list = []
     try:
         need = None
         target_items = None
         vocabulary = vocabulary_of(build) if build else None
         if target is not None:
-            t_recs, _ = _run(target[0], target[1], recognizer, None, trace, "target")
+            t_recs, _ = _run(target[0], target[1], recognizer, None, trace, "target", adapter.hint)
             target_items, _ = to_inventory(t_recs)
             need = target_items
             vocabulary = sorted({i.kind for i in target_items}) or None
             trace.append({"id": "target-list", "title": "Listed the parts in the finished build",
                           "detail": f"{sum(i.count for i in target_items)} parts visible; anything hidden inside can't be seen",
                           "ms": None})
-        recs, model = _run(data, ext, recognizer, vocabulary, trace, "pile")
+        recs, model = _run(data, ext, recognizer, vocabulary, trace, "pile", adapter.hint)
     except GeminiError as exc:
-        return _error(str(exc), 502)
+        return _error(exc.friendly(), 502)
     except (VideoError, ValueError, OSError) as exc:
         return _error(str(exc), 400)
 
@@ -232,7 +236,7 @@ def recognize():
 
     comparison = need_source = None
     if need is None and build is not None:
-        need, need_source = need_from_build(build, step), "build"
+        need, need_source = adapter.need(build, step), "build"
     elif need is not None:
         need_source = "target"
     if need is not None:
@@ -246,7 +250,7 @@ def recognize():
     return jsonify({"items": [i.to_dict() for i in have],
                     "hand_present": any(r.hand_present for r in recs),
                     "notes": notes, "comparison": comparison, "need_source": need_source,
-                    "model": model, "trace": trace, "sightings": sightings,
+                    "model": model, "domain": adapter.domain, "trace": trace, "sightings": sightings,
                     "target_items": [i.to_dict() for i in target_items] if target_items is not None else None})
 
 
@@ -280,9 +284,12 @@ def options():
     except (KeyError, TypeError, ValueError) as exc:
         return _error(f"invalid items: {exc}", 400)
 
+    adapter = get_adapter(payload.get("domain"))
     library = []
     for build_id, b in _saved_builds():
-        report = compare(need_from_build(b), have)
+        if b.domain != adapter.domain:
+            continue
+        report = compare(adapter.need(b), have)
         missing = sum(l.need - l.have for l in report.missing)
         library.append({"id": build_id, "name": b.name, "parts": len(b.expected_through(len(b.steps))),
                         "missing": missing, "complete": report.complete, "build": b.to_dict()})
@@ -296,10 +303,67 @@ def options():
             if not recognizer.api_key:
                 return _error("GEMINI_API_KEY is not set on the server", 503)
         try:
-            result = propose_designs(have, recognizer, n=n)
+            result = propose_designs(have, recognizer, n=n, adapter=adapter)
             generated, notes = result.options, result.notes
         except GeminiError as exc:
-            notes.append(f"Could not ask the model for designs: {exc}")
+            notes.append(f"Could not ask the model for designs. {exc.friendly()}")
         except ValueError as exc:
             notes.append(f"The model's reply could not be used: {exc}")
-    return jsonify({"library": library, "generated": generated, "notes": notes})
+    return jsonify({"library": library, "generated": generated, "notes": notes,
+                    "domain": adapter.domain, "domains": known_domains()})
+
+
+@vision_bp.post("/step-check")
+def step_check():
+    """Judge from one photo whether a step of a build is done. The build is sent in the request
+    (generated builds are not saved), as JSON in the 'build' field."""
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return _error("a 'file' photo of your work is required", 400)
+    try:
+        data, ext = _read_upload(upload, "photo")
+        if ext in VIDEO_EXT:
+            return _error("send a photo, not a video, for a step check", 400)
+        build = BuildSpec.from_dict(json.loads(request.form.get("build") or "null"))
+        step = int(request.form.get("step", ""))
+    except OverflowError as exc:
+        return _error(str(exc), 413)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return _error(f"invalid request: {exc}", 400)
+    recognizer = current_app.config.get("VISION_RECOGNIZER")
+    if recognizer is None:
+        recognizer = GeminiRecognizer()
+        if not recognizer.api_key:
+            return _error("GEMINI_API_KEY is not set on the server", 503)
+    try:
+        return jsonify(check_step(recognizer, data, MIME[ext], build, step))
+    except GeminiError as exc:
+        return _error(exc.friendly(), 502)
+    except ValueError as exc:
+        return _error(str(exc), 400)
+
+
+@vision_bp.post("/dims")
+def dims():
+    """Fill in typical shapes and sizes (cm) for parts that have none, for the 3D mode. The person can edit them."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+        return _error("JSON body with an 'items' list is required", 400)
+    try:
+        have = [InventoryItem(normalize_kind(i["kind"]), dict(i.get("attributes") or {}), int(i.get("count", 1)),
+                              float(i.get("confidence", 1.0))) for i in payload["items"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        return _error(f"invalid items: {exc}", 400)
+    recognizer = current_app.config.get("VISION_RECOGNIZER")
+    if recognizer is None:
+        recognizer = GeminiRecognizer()
+        if not recognizer.api_key:
+            return _error("GEMINI_API_KEY is not set on the server", 503)
+    notes: list = []
+    try:
+        have, notes = estimate_sizes(have, recognizer)
+    except GeminiError as exc:
+        notes.append(f"Could not estimate sizes. {exc.friendly()}")
+    except ValueError as exc:
+        notes.append(f"The size estimate could not be used: {exc}")
+    return jsonify({"items": [i.to_dict() for i in have], "notes": notes})

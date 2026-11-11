@@ -13,53 +13,36 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .designcheck import DesignReport, check_design
-from .geometry import box_of
-from .models import BuildSpec, Entity, StepSpec
-from .perception import InventoryItem, _strip_fences, normalize_name
+from .adapters import LEGO, Adapter, LEGO_FORMAT as FORMAT, LEGO_RULES as RULES
+from .designcheck import DesignReport
+from .models import BuildSpec, StepSpec
+from .perception import InventoryItem, _strip_fences
 
-RULES = """\
-Coordinates:
-- x and y are in studs and give the part's lowest corner. layer is the height of the part's
-  underside in plate units: 0 means resting on the table, a brick is 3 plates tall, a plate or
-  tile is 1 tall. So a brick on the table has layer 0 and a brick on top of it has layer 3.
-- rotation 0 means the long side runs along x. rotation 90 means it runs along y.
-- A 2x4 brick at x=0, y=0, rotation 0 covers x 0..4 and y 0..2.
-Rules a design must follow:
-- Use ONLY the parts below, and never more of a part than its count.
-- Every part must be attached to the part under it (or above it): footprints must overlap
-  on the stud grid. Nothing may float. Two parts must never occupy the same space.
-- Nothing can sit on a tile.
-- Order the steps so each step attaches to what is already built.
-- Keep designs small and recognizable (6 to 20 parts), with 3 to 8 steps. Prefer designs
-  that use several different parts and colors over one tower."""
-
-FORMAT = """\
-Reply with JSON only:
-{"designs": [{"name": "...", "description": "one sentence",
-  "steps": [{"instruction": "plain sentence", "adds": [
-     {"kind": "brick_2x4", "color": "red", "x": 0, "y": 0, "layer": 0, "rotation": 0}]}]}]}"""
+def usable(inventory: Sequence[InventoryItem], adapter: Adapter = LEGO) -> List[InventoryItem]:
+    """Only parts the domain can reason about."""
+    return adapter.usable_items(inventory)
 
 
-def usable(inventory: Sequence[InventoryItem]) -> List[InventoryItem]:
-    """Only parts we can reason about geometrically."""
-    return [i for i in inventory
-            if box_of(Entity(kind=i.kind, location=(0, 0, 0), attributes={}, orientation=0)) is not None]
+def _parts_text(inventory, adapter):
+    if adapter.parts_text:
+        return "\n".join(adapter.parts_text(i) for i in usable(inventory, adapter))
+    return "\n".join(f"- {i.count} x {i.kind}, " + (f"color {i.attributes['color']}" if i.attributes.get("color")
+                      else ", ".join(f"{k} {v}" for k, v in i.attributes.items()) or "any")
+                      for i in usable(inventory, adapter))
 
 
-def design_prompt(inventory: Sequence[InventoryItem], n: int) -> str:
-    parts = "\n".join(f"- {i.count} x {i.kind}, color {i.attributes.get('color', 'any')}" for i in usable(inventory))
-    return (f"You design small LEGO builds that can be assembled from a given pile.\n\n{RULES}\n\n"
-            f"Parts available:\n{parts}\n\nPropose {n} different designs.\n\n{FORMAT}")
+def design_prompt(inventory: Sequence[InventoryItem], n: int, adapter: Adapter = LEGO) -> str:
+    return (f"You design small {adapter.title} that can be made from a given set of parts.\n\n{adapter.rules}\n\n"
+            f"Parts available:\n{_parts_text(inventory, adapter)}\n\nPropose {n} different designs.\n\n{adapter.fmt}")
 
 
-def repair_prompt(inventory: Sequence[InventoryItem], failed: List[Tuple[Dict[str, Any], List[str]]]) -> str:
-    parts = "\n".join(f"- {i.count} x {i.kind}, color {i.attributes.get('color', 'any')}" for i in usable(inventory))
+def repair_prompt(inventory: Sequence[InventoryItem], failed: List[Tuple[Dict[str, Any], List[str]]],
+                  adapter: Adapter = LEGO) -> str:
     blocks = "\n\n".join(f"Design:\n{json.dumps(d)}\nProblems:\n" + "\n".join(f"- {m}" for m in msgs)
                          for d, msgs in failed)
-    return (f"These LEGO designs have problems. Fix each one so it follows every rule, changing as little as "
-            f"possible, and return them in the same format.\n\n{RULES}\n\nParts available:\n{parts}\n\n"
-            f"{blocks}\n\n{FORMAT}")
+    return (f"These {adapter.title} have problems. Fix each one so it follows every rule, changing as little as "
+            f"possible, and return them in the same format.\n\n{adapter.rules}\n\n"
+            f"Parts available:\n{_parts_text(inventory, adapter)}\n\n{blocks}\n\n{adapter.fmt}")
 
 
 def parse_designs(text: str) -> List[Dict[str, Any]]:
@@ -74,22 +57,18 @@ def parse_designs(text: str) -> List[Dict[str, Any]]:
     return [d for d in data if isinstance(d, dict)]
 
 
-def to_build(design: Dict[str, Any], build_id: str) -> BuildSpec:
+def to_build(design: Dict[str, Any], build_id: str, adapter: Adapter = LEGO) -> BuildSpec:
     steps: List[StepSpec] = []
     for i, raw in enumerate(design.get("steps") or [], start=1):
-        adds = []
-        for p in raw.get("adds") or []:
-            adds.append(Entity(
-                kind=normalize_name(p["kind"]),
-                location=(int(p["x"]), int(p["y"]), int(p["layer"])),
-                attributes={"color": normalize_name(p.get("color", ""))} if p.get("color") else {},
-                orientation=int(p.get("rotation", 0)) % 360))
-        if adds:
+        adds = [adapter.entity_from_design(p) for p in raw.get(adapter.parts_key) or []]
+        if raw.get("tip") and raw.get("instruction"):
+            raw = {**raw, "instruction": f"{str(raw['instruction']).rstrip()} Tip: {raw['tip']}"}
+        if adds or adapter.domain == "anything":
             steps.append(StepSpec(index=len(steps) + 1, instruction=str(raw.get("instruction") or f"Step {i}"), adds=adds))
     if not steps:
         raise ValueError("the design has no steps")
     return BuildSpec(build_id=build_id, name=str(design.get("name") or build_id),
-                     steps=steps, domain="lego")
+                     steps=steps, domain=adapter.domain)
 
 
 @dataclass
@@ -99,13 +78,15 @@ class DesignResult:
     notes: List[str] = field(default_factory=list)
 
 
-def _evaluate(designs, inventory, prefix, start) -> Tuple[List[Tuple[BuildSpec, Dict[str, Any], DesignReport]],
+def _evaluate(designs, inventory, prefix, start, adapter=LEGO) -> Tuple[List[Tuple[BuildSpec, Dict[str, Any], DesignReport]],
                                                            List[Tuple[Dict[str, Any], List[str]]]]:
     good, bad = [], []
     for k, d in enumerate(designs, start=start):
         try:
-            build = to_build(d, f"{prefix}{k}")
-            rep = check_design(build, inventory)
+            build = to_build(d, f"{prefix}{k}", adapter)
+            if adapter.finish:
+                adapter.finish(build, inventory)
+            rep = adapter.check(build, inventory)
         except (KeyError, TypeError, ValueError) as exc:
             bad.append((d, [f"malformed design: {exc}"]))
             continue
@@ -118,18 +99,18 @@ def _evaluate(designs, inventory, prefix, start) -> Tuple[List[Tuple[BuildSpec, 
 
 
 def propose_designs(inventory: Sequence[InventoryItem], recognizer, n: int = 4,
-                    repair_rounds: int = 1) -> DesignResult:
+                    repair_rounds: int = 1, adapter: Adapter = LEGO) -> DesignResult:
     result = DesignResult()
-    if not usable(inventory):
-        result.notes.append("No plain bricks, plates or tiles were recognized, so there is nothing to design with.")
+    if not usable(inventory, adapter):
+        result.notes.append(f"No parts this kind of task can use were recognized ({adapter.title}), so there is nothing to design with.")
         return result
-    drafts = parse_designs(recognizer.complete(design_prompt(inventory, n)))
-    good, bad = _evaluate(drafts, inventory, "gen", 1)
+    drafts = parse_designs(recognizer.complete(design_prompt(inventory, n, adapter)))
+    good, bad = _evaluate(drafts, inventory, "gen", 1, adapter)
     for _ in range(repair_rounds):
         if not bad or len(good) >= n:
             break
-        fixed = parse_designs(recognizer.complete(repair_prompt(inventory, bad), temperature=0.4))
-        g2, bad = _evaluate(fixed, inventory, "gen", len(drafts) + 1 + len(good))
+        fixed = parse_designs(recognizer.complete(repair_prompt(inventory, bad, adapter), temperature=0.4))
+        g2, bad = _evaluate(fixed, inventory, "gen", len(drafts) + 1 + len(good), adapter)
         good += g2
     result.rejected = max(0, len(drafts) - len(good))   # drafts that never became valid
     seen = set()
