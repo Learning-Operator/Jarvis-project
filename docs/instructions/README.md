@@ -1,48 +1,132 @@
 # Box 1 + 2: user input and instruction generation
 
-A user types a task ("help me replace a bike inner tube"). A small LLM (~8B) turns it into
-**structured step-by-step instructions**, which become the "initial input" to the main model
-(box 5). This folder documents that module: `Python/jarvis_instructions/`.
+A user types a task ("help me replace a bike inner tube"). A small LLM (**Qwen3.5**, ~8B class)
+turns it into **structured step-by-step instructions as JSON**, which become the "initial input"
+to the main model (box 5). Box 1 is the web page (`frontend/src/TaskPlanner.jsx`); box 2 is
+`Python/jarvis_instructions/`.
 
-## Try it (no LLM server needed)
+```
+typed task -> TaskPlanner page -> POST /api/instructions/generate -> Qwen3.5 (via Ollama)
+           -> validated TaskInstructions JSON -> shown on the page + handed to the main model
+```
 
-From `Python/`:
+## Try it without any model
+
+From `Python/` (with the virtual environment active):
 
 ```bash
 python3 -m jarvis_instructions "wire up an LED" --demo --text     # canned example, readable
-python3 -m jarvis_instructions "wire up an LED" --demo            # same, as JSON
 python3 -m unittest discover -s tests                             # all tests
 ```
 
-`--demo` returns a hand-written example, so teammates (especially the main-model side) can
-build against real-shaped data before any model is running.
+`--demo` returns a hand-written example, so everyone can build against real-shaped data.
 
-## With a real model
+## Run the whole thing with the real model (WSL / Linux)
 
-Any server that speaks the OpenAI chat API works: Ollama, LM Studio, llama.cpp, vLLM, or a hosted
-service. With [Ollama](https://ollama.com) (check `ollama.com/library` for the exact model tag):
+**1. Install Ollama inside WSL** (not Windows; a Windows install is hard to reach from WSL):
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+ollama --version
+```
+
+If the installer asks for `zstd`: `sudo apt install zstd`, then rerun it.
+If later steps say Ollama is not running, start it in its own terminal: `ollama serve`.
+
+**2. Pull the model** (a multi-gigabyte download; use good Wi-Fi):
 
 ```bash
 ollama pull qwen3.5:9b
-python3 -m jarvis_instructions "replace a flat bike inner tube" --text
-python3 -m jarvis_instructions "..." --model <other-model-tag>     # try another model
 ```
 
-Settings can also come from environment variables: `JARVIS_LLM_BASE_URL`, `JARVIS_LLM_MODEL`,
-`JARVIS_LLM_API_KEY`. **This has not been run against a real model yet.** The HTTP path is
-tested against a fake local server only. Expect to adjust things (first run is the real test).
+No GPU, or it is too slow? Run `nvidia-smi` to see whether WSL can see one. Without a GPU, use a
+smaller model: `ollama pull qwen3.5:4b` (check `ollama.com/library/qwen3.5` for exact tags), then
+set `JARVIS_LLM_MODEL=qwen3.5:4b`.
 
-## HTTP endpoint
+**3. Configure.** Create a file named `.env` in the repo root (it is gitignored; never commit it):
 
-Add two lines to `Python/server.py` (same pattern as the vision blueprint):
-
-```python
-from jarvis_instructions.api import instructions_bp
-app.register_blueprint(instructions_bp)
+```
+BRICKSET_API_KEY=unused
+JARVIS_LLM_MODEL=qwen3.5:9b
 ```
 
-`POST /api/instructions/generate` with `{"prompt": "..."}` returns the instructions JSON.
-Errors: 400 bad request, 502 model never produced a valid plan, 503 LLM server unreachable.
+`BRICKSET_API_KEY=unused` is a placeholder the existing LEGO loader insists on.
+
+**4. Check it works** (run this before any demo):
+
+```bash
+cd Python
+python3 -m jarvis_instructions --check
+```
+
+It says whether the server is reachable, whether the model is installed, and how long one real
+plan takes, with a fix for each failure. Over about a minute, switch to a smaller model.
+
+**5. Ask for a plan:**
+
+```bash
+python3 -m jarvis_instructions "help me replace a flat bike inner tube" --text
+```
+
+**6. Run the web app** in two more terminals:
+
+```bash
+# terminal A
+cd Python && python3 server.py
+# terminal B (needs Node 20.19+; if `node --version` fails: sudo apt install nodejs npm)
+cd frontend && npm install && npm run dev
+```
+
+Open http://localhost:5173. The planner is at the top. The status line shows whether the model is
+ready. The **saved example** buttons load plans instantly with no model, which is your safety net
+for a live demo.
+
+## Settings
+
+All optional; set in `.env` or the environment.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `JARVIS_LLM_BACKEND` | `ollama` | `ollama`, or `openai` for LM Studio, vLLM, a hosted service |
+| `JARVIS_LLM_MODEL` | `qwen3.5:9b` | model name on the server |
+| `JARVIS_LLM_BASE_URL` | `http://localhost:11434` | where the server is |
+| `JARVIS_LLM_TIMEOUT` | `300` | seconds to wait for one reply |
+| `JARVIS_LLM_NUM_CTX` | `8192` | Ollama context window (tokens) |
+| `JARVIS_LLM_API_KEY` | empty | only for hosted `openai`-style services |
+
+Reasoning ("thinking") is switched **off** for Ollama requests, since it makes JSON generation
+much slower. Models without that switch are retried without it automatically.
+
+## HTTP endpoints
+
+Registered in `Python/server.py` (`app.register_blueprint(instructions_bp)`).
+
+- `POST /api/instructions/generate` with `{"prompt": "..."}` returns the instructions JSON.
+  Errors: 400 bad request, 502 the model never produced a valid plan, 503 server unreachable.
+- `GET /api/instructions/status`: is the model ready?
+- `GET /api/instructions/examples` and `/examples/<id>`: saved plans, no model needed.
+
+## If something goes wrong
+
+- **"could not reach Ollama":** it is not running (`ollama serve`) or this is not the WSL terminal it was installed in.
+- **"model is not installed":** run the `ollama pull ...` line it prints.
+- **Killed or crashes while loading the model:** WSL may be limiting memory. Create
+  `C:\Users\<you>\.wslconfig` containing `[wsl2]` and `memory=12GB`, then run `wsl --shutdown`
+  in Windows and reopen the terminal.
+- **Slow:** smaller model, or lower `JARVIS_LLM_NUM_CTX`.
+- **Invalid output after retries (502):** run the evaluate script (below) and read the failures.
+
+## Testing
+
+```bash
+cd Python && python3 -m unittest tests.test_instructions      # backend, API, preflight
+node --test frontend/src/planner.test.js                       # frontend logic, no install needed
+```
+
+**Honest status:** all of the above is tested against fake servers that imitate Ollama's API. It
+has **not** been run against a real Qwen3.5 model or in a real browser by the author. The
+preflight command and the example buttons exist because the first real run is where surprises
+show up.
 
 ## The format (what box 5 receives)
 
@@ -75,8 +159,8 @@ Design choices worth knowing:
 
 ## Choosing the ~8B model
 
-**Short version:** start with **Qwen3.5-9B**, compare it against **Ministral 3 8B**, and decide with
-`evaluate.py` (below), not with benchmark articles.
+**Decision (team): Qwen3.5.** The 9B is the default; the 4B is the fallback for machines without a GPU.
+If output quality disappoints, compare against **Ministral 3 8B** with `evaluate.py` (below).
 
 | Model | Size | Notes (from sources listed at the bottom; I have not run any of them) |
 |---|---|---|
@@ -120,20 +204,22 @@ and read a few side by side; that is what picks the winner. Add prompts the real
 
 ## How this connects to the rest of the pipeline
 
-- **Ertan / Neil (main model):** consume `TaskInstructions` JSON (or `to_prompt_text()`). Please
-  confirm which form you prefer. The examples in `examples/instructions/` are ready to use now.
+- **Ertan / Neil (main model):** consume `TaskInstructions` **as JSON** (decided). `to_prompt_text()`
+  is available if plain text is ever wanted. The page's "JSON handed to the main model" panel shows
+  exactly what is passed, and `examples/instructions/` has ready samples.
 - **Darsh (vision/verification):** the repo's `BuildSpec` is entity-and-position based, useful when
   a verifier can check exact locations (LEGO, breadboard). `TaskInstructions` is text-level and works
   for any task. Open question: do some tasks need to generate a `BuildSpec` as well? Not needed yet.
-- **Frontend:** not built here. A text box that POSTs to `/api/instructions/generate` and shows
-  `clarifying_questions` when present is the natural next piece.
+- **Frontend:** `TaskPlanner.jsx` is the text box. It shows the plan, or the clarifying questions,
+  and calls `onPlan(plan)` so another component can take the result.
 
 ## Open questions
 
-1. Which model, and where does it run (see above)?
-2. Should the clarification back-and-forth live in the UI, or should box 5 handle it?
-3. JSON or plain text into the main model?
-4. Should steps be grounded in web search for known procedures (reduces invented steps)?
+1. Wiring the plan into the live loop: `jarvis_loop` only understands `BuildSpec` today, so the main
+   model's advisor needs a version that takes `TaskInstructions` and compares `expected_result`
+   against what the camera sees.
+2. Should steps be grounded in web search for known procedures (reduces invented steps)?
+3. Streaming the model's output to the page so long plans show progress.
 
 ## Sources (checked Nov 3, 2026)
 

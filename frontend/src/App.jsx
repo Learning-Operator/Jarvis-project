@@ -1,5 +1,6 @@
 import { useState } from "react";
 import VisionPanel from "./VisionPanel.jsx";
+import TaskPlanner from "./TaskPlanner.jsx";
 
 export default function App() {
   const [setId, setSetId] = useState("");
@@ -33,6 +34,7 @@ export default function App() {
 
   return (
     <div>
+      <TaskPlanner />
       <VisionPanel />
       <div className="vp-shell" style={{ paddingTop: 0 }}>
         <details className="vp-instructions">

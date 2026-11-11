@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .backends import BackendError, OpenAICompatBackend
+from .backends import BackendError, make_backend
 from .generator import GenerationError, generate_instructions
 
 DEFAULT_PROMPTS = Path(__file__).resolve().parent.parent / "examples" / "instructions" / "eval_prompts.jsonl"
@@ -67,7 +67,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--base-url")
     ap.add_argument("--out", type=Path, help="folder to save each generated plan for human review")
     args = ap.parse_args(argv)
-    report = run_cases(load_cases(args.prompts), OpenAICompatBackend(args.base_url, args.model), args.out)
+    report = run_cases(load_cases(args.prompts), make_backend(model=args.model, base_url=args.base_url), args.out)
     print(f"model: {report['model']}   cases: {report['cases']}")
     print(f"valid output:        {report['valid_rate']:.0%}")
     print(f"valid on first try:  {report['first_try_rate']:.0%}")
