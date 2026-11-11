@@ -91,7 +91,7 @@ export default function SolidViewer({ build, step, interactive = true, spin = fa
     el.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+    const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 20000);
     scene.add(new THREE.HemisphereLight("#ffffff", "#1d3a34", 1.15));
     const sun = new THREE.DirectionalLight("#ffffff", 1.6);
     sun.position.set(14, 24, 10);
@@ -152,10 +152,14 @@ export default function SolidViewer({ build, step, interactive = true, spin = fa
     if (box.isEmpty()) box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
-    const radius = Math.max(size.x, size.y, size.z) * 0.5 + 1;
+    const radius = size.length() * 0.5 + 1;                 // bounding sphere of the whole build
     if (!t.framed || t.framed !== build) {
       t.controls.target.copy(center);
-      const dist = radius / Math.tan((t.camera.fov * Math.PI) / 360) * 1.55;
+      const halfV = (t.camera.fov * Math.PI) / 360;
+      const halfH = Math.atan(Math.tan(halfV) * t.camera.aspect);
+      const dist = (radius / Math.sin(Math.min(halfV, halfH))) * 1.08;     // fits the sphere in both directions
+      t.controls.minDistance = dist * 0.15;
+      t.controls.maxDistance = dist * 4;
       t.camera.position.set(center.x + dist * 0.62, center.y + dist * 0.52, center.z + dist * 0.78);
       t.controls.update();
       t.framed = build;

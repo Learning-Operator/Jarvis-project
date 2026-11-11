@@ -86,7 +86,7 @@ export default function BuildViewer({ build, step, interactive = true, spin = fa
     el.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 400);
+    const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 4000);
     scene.add(new THREE.HemisphereLight("#ffffff", "#1d3a34", 1.15));
     const sun = new THREE.DirectionalLight("#ffffff", 1.6);
     sun.position.set(14, 24, 10);

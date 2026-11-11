@@ -221,3 +221,7 @@ body {
 .vp-size select { padding: 5px 8px; border-radius: 6px; border: 1px solid #3a5a52; background: #10231f; color: inherit; font: inherit; }
 .vp-size input { max-width: 14rem; }
 .vp-size input.bad { border-color: #f0b73d; }
+/* Larger previews so wide builds are readable */
+.vp-option { grid-template-columns: 260px 1fr; }
+.vp-option .vp-3d, .vp-option .vp-board { height: 200px; }
+@media (max-width: 640px) { .vp-option { grid-template-columns: 1fr; } .vp-option .vp-3d { height: 220px; } }
