@@ -8,7 +8,7 @@ from pathlib import Path
 from jarvis_loop import ConsoleOutput, JsonlLog, LoopEngine, LoopEvent, fallback_advice
 from jarvis_loop.advice import AdviceRequest
 from jarvis_loop.demo import SceneDetector, main as demo_main, mistaken, run, script
-from jarvis_vision.models import BuildSpec, Entity, SceneState
+from jarvis_vision.models import BuildSpec, Entity, SceneState, StepSpec
 from jarvis_vision.pipeline import MonitorPipeline
 
 BUILDS = Path(__file__).resolve().parent.parent / "examples" / "builds"
@@ -154,6 +154,43 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(h.engine.tick(18.0)), 1)
 
 
+class RobustnessTests(unittest.TestCase):
+    def test_start_twice_announces_once(self):
+        h = Harness()
+        self.assertEqual(len(h.engine.start(0.0)), 1)
+        self.assertEqual(h.engine.start(1.0), [])
+
+    def test_failing_detector_warns_once_and_the_loop_recovers(self):
+        h = Harness()
+        h.engine.start(0.0)
+        good = h.engine.pipeline.detector
+
+        class Broken:
+            def detect(self, frame, timestamp):
+                raise RuntimeError("network down")
+
+        h.engine.pipeline.detector = Broken()
+        events = h.show(h.through(1))
+        self.assertEqual(h.kinds(events), ["warning"])
+        self.assertEqual(events[0].detail, "RuntimeError: network down")
+        h.engine.pipeline.detector = good
+        self.assertEqual(h.kinds(h.show(h.through(1))), ["status", "step"])
+        h.engine.pipeline.detector = Broken()
+        self.assertEqual(h.kinds(h.show(h.through(1), n=1)), ["warning"])  # a new failure is reported again
+
+    def test_scene_from_another_domain_is_a_warning_not_a_crash(self):
+        h = Harness()
+        h.engine.start(0.0)
+        scene = SceneState(timestamp=0.0, entities=[], domain="generic")
+        self.assertEqual(h.kinds(h.engine.on_frame(scene, 1.0)), ["warning"])
+
+    def test_builds_the_pipeline_cannot_step_through_are_rejected(self):
+        step = load().steps[0]
+        for steps in ([], [StepSpec(0, "a", step.adds)], [StepSpec(1, "a", step.adds), StepSpec(3, "b", [])]):
+            with self.assertRaises(ValueError):
+                LoopEngine(MonitorPipeline(SceneDetector(), BuildSpec("x", "x", steps)))
+
+
 class AdvisorTests(unittest.TestCase):
     def test_advisor_gets_context_and_its_reply_is_used(self):
         advisor = FakeAdvisor()
@@ -188,6 +225,75 @@ class AdvisorTests(unittest.TestCase):
         h.engine.start(0.0)
         status = h.show(h.through(1))[0]
         self.assertEqual(status.timings_ms, {"vision": 250.0})
+
+
+class GeminiAdvisorTests(unittest.TestCase):
+    class Client:
+        model = "gemini-test"
+
+        def __init__(self, reply='{"feedback": "Swap it for the blue brick."}', error=None):
+            self.reply, self.error, self.prompts = reply, error, []
+
+        def complete(self, prompt, temperature=0.8):
+            self.prompts.append(prompt)
+            if self.error:
+                raise self.error
+            return self.reply
+
+    def harness(self, client):
+        from jarvis_loop.model import GeminiAdvisor
+        h = Harness(advisor=GeminiAdvisor(client=client))
+        h.engine.start(0.0)
+        return h
+
+    def test_mistake_is_worded_by_the_model_from_the_verifier_result(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.show(h.through(1))
+        advice = h.show(h.wrong(2))[1]
+        self.assertEqual((advice.text, advice.source), ("Swap it for the blue brick.", "gemini-test"))
+        prompt = client.prompts[-1]
+        self.assertIn("Task: " + h.build.name, prompt)
+        self.assertIn("Current step: 2 of 3", prompt)
+        self.assertIn(h.build.steps[1].instruction, prompt)
+        self.assertIn("expected blue, found green", prompt)
+        self.assertNotIn("The user just said", prompt)
+
+    def test_speech_is_sent_once_with_the_conversation_so_far(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.engine.on_speech("where does it go?", 1.0)
+        h.engine.on_speech("and then?", 2.0)
+        prompt = client.prompts[-1]
+        self.assertIn("nothing to report", prompt)                   # no vision result yet
+        self.assertIn("- User: where does it go?", prompt)
+        self.assertIn("- JARVIS: Swap it for the blue brick.", prompt)
+        self.assertEqual(prompt.count("and then?"), 1)
+
+    def test_idle_asks_for_a_hint(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.engine.tick(100.0)
+        self.assertIn("no progress for a while", client.prompts[-1])
+
+    def test_model_failure_or_unusable_reply_falls_back_to_the_rules(self):
+        from jarvis_vision.gemini import GeminiError
+        for client in (self.Client(error=GeminiError("Gemini returned HTTP 503", 503)), self.Client(reply="{}")):
+            event = self.harness(client).engine.on_speech("help", 1.0)[1]
+            self.assertEqual(event.source, "fallback")
+            self.assertIn("Step 1", event.text)
+
+    def test_no_api_key_is_reported_when_the_advisor_is_made(self):
+        import os
+        from unittest import mock
+        from jarvis_loop.model import GeminiAdvisor
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("jarvis_loop.live.make_advisor",
+                                                                    side_effect=lambda model=None: GeminiAdvisor(model)):
+            with self.assertRaises(RuntimeError):
+                GeminiAdvisor()
+            with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                self.assertEqual(demo_main(["--gemini"]), 2)
+        self.assertIn("GEMINI_API_KEY", err.getvalue())
 
 
 class GateAndOutputTests(unittest.TestCase):
@@ -272,6 +378,14 @@ class DemoTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(demo_main(["no/such/build.json"]), 2)
         self.assertIn("Could not read the build file", err.getvalue())
+
+    def test_main_rejects_a_build_without_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.json"
+            path.write_text(json.dumps({"build_id": "empty", "steps": []}))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(demo_main([str(path)]), 2)
+        self.assertIn("numbered 1 to N", err.getvalue())
 
 
 if __name__ == "__main__":
