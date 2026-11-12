@@ -87,10 +87,9 @@ function Ledger({ cls, title, lines, empty }) {
   );
 }
 
-export default function VisionPanel() {
+export default function VisionPanel({ constraints, onPromptChange, onPlanTask, planning, checkingPlanner, onCancelPlan, savedExamples }) {
   const [pile, setPile] = useState(null);
   const [target, setTarget] = useState(null);
-  const [constraints, setConstraints] = useState("");
   const [builds, setBuilds] = useState([]);
   const [buildId, setBuildId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -120,7 +119,11 @@ export default function VisionPanel() {
 
   async function run(event) {
     event.preventDefault();
-    if (!pile) return;
+    if (loading || planning) return;
+    if (!pile) {
+      if (constraints.trim()) onPlanTask(constraints.trim());
+      return;
+    }
     setError(""); setResult(null); setLoading(true);
     try {
       const form = new FormData();
@@ -160,26 +163,19 @@ export default function VisionPanel() {
   return (
     <div className="vp-shell vp-home">
       <header className="vp-head">
-        <span className="vp-wordmark">Jarvis</span>
-        <h1>Build with what you have.</h1>
-        <p>Start with a photo of your parts.</p>
+        <h1>What do you want to build or do?</h1>
       </header>
 
       <form className="vp-intake" onSubmit={run}>
-        <div className="vp-inputs">
-          <div className="vp-uploads">
-            <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={(file) => { if (!loading) { setPile(file); setResult(null); } }} />
-            <Drop title="Reference build" hint="Optional photo of what you’re building" file={target} onFile={setTarget} />
-          </div>
-          <div className="vp-constraints">
-            <div className="vp-constraints-heading">
-              <label htmlFor="vp-project-prompt">What would you like to build?</label>
-              <span>Optional</span>
-            </div>
-            <textarea id="vp-project-prompt" rows={4} maxLength={1000} value={constraints}
-                      placeholder="A small desk organizer I can make in 15 minutes, with no cutting."
-                      onChange={(e) => setConstraints(e.target.value)} />
-          </div>
+        <label className="vp-project-field">
+          Project prompt
+          <textarea rows={3} maxLength={1000} value={constraints}
+                    placeholder="A small desk organizer I can make without glue."
+                    onChange={(event) => onPromptChange(event.target.value)} disabled={planning || loading} />
+        </label>
+        <div className="vp-uploads">
+          <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={(file) => { if (!loading && !planning) { setPile(file); setResult(null); } }} />
+          <Drop title="Reference build" hint="Optional photo of what you’re building" file={target} onFile={setTarget} />
         </div>
         <div className="vp-intake-footer">
           <label className="vp-build">
@@ -195,9 +191,13 @@ export default function VisionPanel() {
               {builds.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.parts} parts)</option>)}
             </select>
           </label>
-          <button className="vp-go" type="submit" disabled={!pile || loading}>{loading ? "Looking…" : "Check my parts"}</button>
+          <button className="vp-go" type="submit" disabled={loading || planning || (!pile && !constraints.trim())}>
+            {loading ? "Scanning…" : checkingPlanner ? "Checking…" : planning ? "Planning…" : pile ? "Scan for build ideas" : "Generate plan"}
+          </button>
+          {planning && <button className="vp-ghost" type="button" onClick={onCancelPlan}>Cancel</button>}
         </div>
       </form>
+      {savedExamples}
 
       {error && <div className="vp-error" role="alert"><b>That did not work.</b>{error}</div>}
 

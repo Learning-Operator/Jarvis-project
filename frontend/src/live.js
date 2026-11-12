@@ -11,7 +11,11 @@ async function call(url, options) {
     throw new Error("Cannot reach the Jarvis server. Is `python3 server.py` running?");
   }
   const data = await readJson(response);
-  if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
+  if (!response.ok) {
+    const error = new Error(data.error || `The server answered ${response.status}.`);
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 

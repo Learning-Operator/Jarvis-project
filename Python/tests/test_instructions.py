@@ -319,6 +319,14 @@ class OllamaBackendTests(unittest.TestCase):
         self.assertIn("think", fake.chat_bodies[0])
         self.assertNotIn("think", fake.chat_bodies[1])
 
+    def test_ollama_without_structured_output_falls_back_to_validated_json(self):
+        from jarvis_instructions import OllamaBackend
+        fake = self.serve([(501, {"error": "structured output is unavailable"}), ok_chat(GOOD)])
+        plan = generate_instructions("bike tube", OllamaBackend(base_url=fake.url))
+        self.assertTrue(plan.steps)
+        self.assertIn("format", fake.chat_bodies[0])
+        self.assertNotIn("format", fake.chat_bodies[1])
+
     def test_missing_model_says_how_to_pull_it(self):
         from jarvis_instructions import OllamaBackend
         fake = self.serve([(404, {"error": "model 'nope' not found"})])

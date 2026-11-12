@@ -106,15 +106,19 @@ class OllamaBackend:
             "options": {"temperature": self.temperature, "num_ctx": self.num_ctx},
         }
         url = f"{self.base_url}/api/chat"
-        for attempt in (1, 2):
+        for _ in range(3):
             try:
                 resp = requests.post(url, json=body, timeout=self.timeout)
             except requests.RequestException as exc:
                 raise BackendError(
                     f"could not reach Ollama at {self.base_url}. "
                     "Is it running? Try `ollama serve` in another terminal.") from exc
-            if resp.status_code == 400 and attempt == 1 and "think" in resp.text.lower():
+            if resp.status_code == 400 and "think" in body and "think" in resp.text.lower():
                 body.pop("think", None)             # this model has no thinking switch; ask without it
+                continue
+            if resp.status_code == 501 and "format" in body and "structured output is unavailable" in resp.text.lower():
+                # The planning prompt specifies JSON, which the generator still validates.
+                body.pop("format")
                 continue
             break
         if resp.status_code == 404 and "not found" in resp.text.lower():

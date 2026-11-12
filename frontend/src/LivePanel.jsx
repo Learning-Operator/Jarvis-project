@@ -108,9 +108,16 @@ export default function LivePanel({ plan }) {
       lookNowRef.current = false;
       canvas.toBlob(async (blob) => {
         try {
-          if (blob) absorb(await sendFrame(sessionId, blob, lookNow));
+          if (!blob || idRef.current !== sessionId) return;
+          const answer = await sendFrame(sessionId, blob, lookNow);
+          if (idRef.current === sessionId) absorb(answer);
         } catch (err) {
-          setError(`${err.message} The camera is paused; turn it on again to retry.`);
+          if (idRef.current !== sessionId) return;
+          if (err.status === 404) {
+            expireSession();
+            return;
+          }
+          setError(`${err.message} The camera is paused.`);
           stopCamera();
         } finally {
           inflightRef.current = false;
@@ -165,15 +172,25 @@ export default function LivePanel({ plan }) {
     setHeardNote("");
   }
 
+  function expireSession() {
+    end();
+    setError("This live session ended. Start live guidance again.");
+  }
+
   async function act(kind, request) {
+    if (!sessionId || idRef.current !== sessionId) return null;
     setBusy(kind);
     setError("");
     try {
       const answer = await request();
+      if (idRef.current !== sessionId) return null;
       absorb(answer);
       return answer;
     } catch (err) {
-      setError(err.message);
+      if (idRef.current === sessionId) {
+        if (err.status === 404) expireSession();
+        else setError(err.message);
+      }
       return null;
     } finally {
       setBusy("");
@@ -241,7 +258,7 @@ export default function LivePanel({ plan }) {
           <p className={`tp-status ${status ? (ready ? "ok" : "off") : ""}`}>
             <span className="tp-light" />{status ? status.message : "Checking whether live guidance is available…"}
           </p>
-          {error && <div className="vp-error" role="alert"><b>Could not start.</b>{error}</div>}
+          {error && <div className="vp-error" role="alert">{error}</div>}
           <button type="button" className="vp-go" onClick={start} disabled={!ready || starting}>
             {starting ? "Starting…" : "Start live guidance"}
           </button>
@@ -271,8 +288,7 @@ export default function LivePanel({ plan }) {
             {cameraOn && <button type="button" className="vp-ghost" onClick={stopCamera}>Turn camera off</button>}
           </div>
           <p className="vp-caption">
-            Jarvis looks when your hands are out of the way and the table is still. Checked by {state.judge}:
-            a judgement from one photo, not a measurement.
+            Jarvis checks when your hands are out of view and the workspace is still.
           </p>
         </div>
 
@@ -298,7 +314,7 @@ export default function LivePanel({ plan }) {
           </section>
 
           <section>
-            <h3 className="vp-group">Jarvis</h3>
+            <h3 className="vp-group">Conversation</h3>
             <ol className="lv-log" ref={logRef} role="log" aria-live="polite" aria-label="Conversation with Jarvis">
               {live.lines.map((line) => (
                 <li key={line.seq} className={`lv-line ${line.who} ${line.tone}`}>
@@ -307,7 +323,7 @@ export default function LivePanel({ plan }) {
                 </li>
               ))}
             </ol>
-            {error && <div className="vp-error" role="alert"><b>That did not work.</b>{error}</div>}
+            {error && <div className="vp-error" role="alert">{error}</div>}
             <form className="lv-ask" onSubmit={submit}>
               <label htmlFor="lv-text" className="tp-label">Ask Jarvis</label>
               <div className="lv-askrow">
