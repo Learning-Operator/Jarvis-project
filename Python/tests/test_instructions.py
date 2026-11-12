@@ -241,5 +241,223 @@ class HttpBackendTests(unittest.TestCase):
             generate_instructions("x", OpenAICompatBackend(base_url="http://127.0.0.1:9/v1", timeout=2))
 
 
+class FakeOllama:
+    """A throwaway local server imitating Ollama's /api/chat and /api/tags."""
+
+    def __init__(self, chat_replies, tags=None):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        self.chat_bodies = []
+        replies = list(chat_replies)
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def _send(self, status, payload):
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == "/api/tags":
+                    self._send(200, {"models": [{"name": n} for n in (tags or [])]})
+                else:
+                    self._send(404, {"error": "nope"})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                outer.chat_bodies.append(body)
+                status, payload = replies[min(len(outer.chat_bodies) - 1, len(replies) - 1)]
+                self._send(status, payload)
+
+            def log_message(self, *a):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def ok_chat(text):
+    return 200, {"message": {"role": "assistant", "content": text}}
+
+
+class OllamaBackendTests(unittest.TestCase):
+    def serve(self, replies, tags=None):
+        fake = FakeOllama(replies, tags)
+        self.addCleanup(fake.close)
+        return fake
+
+    def test_end_to_end_request_shape(self):
+        from jarvis_instructions import OllamaBackend
+        fake = self.serve([ok_chat(GOOD)])
+        plan = generate_instructions("bike tube", OllamaBackend(base_url=fake.url, model="qwen3.5:9b"))
+        self.assertEqual(plan.meta["model"], "qwen3.5:9b")
+        body = fake.chat_bodies[0]
+        self.assertIs(body["stream"], False)
+        self.assertIs(body["think"], False)
+        self.assertEqual(body["model"], "qwen3.5:9b")
+        self.assertEqual(body["format"]["type"], "object")           # the schema itself
+        self.assertNotIn("meta", body["format"]["properties"])
+        self.assertIn("num_ctx", body["options"])
+
+    def test_pasted_v1_url_is_accepted(self):
+        from jarvis_instructions import OllamaBackend
+        self.assertEqual(OllamaBackend(base_url="http://localhost:11434/v1/").base_url, "http://localhost:11434")
+
+    def test_model_without_thinking_switch_is_retried_without_it(self):
+        from jarvis_instructions import OllamaBackend
+        fake = self.serve([(400, {"error": "\"x\" does not support thinking"}), ok_chat(GOOD)])
+        plan = generate_instructions("bike tube", OllamaBackend(base_url=fake.url, model="x"))
+        self.assertEqual(plan.meta["attempts"], 1)
+        self.assertIn("think", fake.chat_bodies[0])
+        self.assertNotIn("think", fake.chat_bodies[1])
+
+    def test_missing_model_says_how_to_pull_it(self):
+        from jarvis_instructions import OllamaBackend
+        fake = self.serve([(404, {"error": "model 'nope' not found"})])
+        with self.assertRaisesRegex(BackendError, "ollama pull nope"):
+            generate_instructions("x", OllamaBackend(base_url=fake.url, model="nope"))
+
+    def test_unreachable_says_to_start_ollama(self):
+        from jarvis_instructions import OllamaBackend
+        with self.assertRaisesRegex(BackendError, "ollama serve"):
+            generate_instructions("x", OllamaBackend(base_url="http://127.0.0.1:9", timeout=2))
+
+    def test_status(self):
+        from jarvis_instructions import OllamaBackend
+        fake = self.serve([ok_chat(GOOD)], tags=["qwen3.5:9b", "llama3:latest"])
+        self.assertTrue(OllamaBackend(base_url=fake.url, model="qwen3.5:9b").status()["model_installed"])
+        self.assertTrue(OllamaBackend(base_url=fake.url, model="llama3").status()["model_installed"])   # :latest
+        missing = OllamaBackend(base_url=fake.url, model="qwen3.5:4b").status()
+        self.assertTrue(missing["reachable"])
+        self.assertFalse(missing["model_installed"])
+        self.assertIn("ollama pull qwen3.5:4b", missing["message"])
+        down = OllamaBackend(base_url="http://127.0.0.1:9").status()
+        self.assertFalse(down["reachable"])
+
+
+class MakeBackendTests(unittest.TestCase):
+    def test_default_is_ollama_with_qwen(self):
+        import os
+        from unittest import mock
+        from jarvis_instructions import OllamaBackend, make_backend
+        with mock.patch.dict(os.environ, {}, clear=True):
+            b = make_backend()
+        self.assertIsInstance(b, OllamaBackend)
+        self.assertEqual(b.model, "qwen3.5:9b")
+
+    def test_environment_and_arguments(self):
+        import os
+        from unittest import mock
+        from jarvis_instructions import OpenAICompatBackend, make_backend
+        env = {"JARVIS_LLM_BACKEND": "openai", "JARVIS_LLM_MODEL": "m1", "JARVIS_LLM_TIMEOUT": "42"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            b = make_backend()
+            self.assertIsInstance(b, OpenAICompatBackend)
+            self.assertEqual((b.model, b.timeout), ("m1", 42.0))
+            self.assertEqual(make_backend(model="m2").model, "m2")      # argument beats environment
+
+    def test_unknown_kind_rejected(self):
+        from jarvis_instructions import make_backend
+        with self.assertRaises(ValueError):
+            make_backend(kind="carrier-pigeon")
+
+
+class ApiExtrasTests(unittest.TestCase):
+    def setUp(self):
+        from flask import Flask
+        app = Flask(__name__)
+        app.register_blueprint(instructions_api.instructions_bp)
+        self.client = app.test_client()
+        self._orig = instructions_api.backend_factory
+
+    def tearDown(self):
+        instructions_api.backend_factory = self._orig
+
+    def test_examples_list_and_fetch(self):
+        listing = self.client.get("/api/instructions/examples").get_json()
+        ids = {e["id"] for e in listing}
+        self.assertTrue({"bike_tube", "led_breadboard", "paper_airplane"} <= ids)
+        self.assertNotIn("eval_prompts", ids)
+        plan = self.client.get("/api/instructions/examples/bike_tube").get_json()
+        self.assertEqual(len(plan["steps"]), 7)
+        self.assertEqual(plan["meta"]["model"], "saved example")
+
+    def test_unknown_or_sneaky_example_names(self):
+        for name in ("nope", "..%2F..%2Fserver", "bike.tube", "BIKE_TUBE"):
+            self.assertEqual(self.client.get(f"/api/instructions/examples/{name}").status_code, 404, name)
+
+    def test_status_endpoint(self):
+        class Fake:
+            name = "fake"
+            def status(self):
+                return {"backend": "ollama", "model": "fake", "reachable": True, "model_installed": True,
+                        "message": "Ready."}
+        instructions_api.backend_factory = Fake
+        info = self.client.get("/api/instructions/status").get_json()
+        self.assertTrue(info["reachable"] and info["model_installed"])
+
+    def test_status_for_backend_without_status_and_for_bad_config(self):
+        instructions_api.backend_factory = lambda: ScriptedBackend([GOOD])
+        self.assertEqual(self.client.get("/api/instructions/status").status_code, 200)
+
+        def bad():
+            raise ValueError("unknown JARVIS_LLM_BACKEND 'x'")
+        instructions_api.backend_factory = bad
+        info = self.client.get("/api/instructions/status").get_json()
+        self.assertFalse(info["reachable"])
+        self.assertIn("unknown", info["message"])
+
+
+class PreflightTests(unittest.TestCase):
+    def run_check(self, backend):
+        from jarvis_instructions.preflight import run_preflight
+        lines = []
+        return run_preflight(backend, say=lines.append), "\n".join(lines)
+
+    def test_unreachable_server(self):
+        class Down:
+            name = "m"
+            def status(self):
+                return {"reachable": False, "message": "Cannot reach Ollama"}
+        code, out = self.run_check(Down())
+        self.assertEqual(code, 1)
+        self.assertIn("ollama serve", out)
+        self.assertIn("WSL", out)
+
+    def test_model_not_pulled(self):
+        class NoModel:
+            name = "m"
+            def status(self):
+                return {"reachable": True, "model_installed": False, "installed": ["a:1"],
+                        "message": "run: ollama pull m"}
+        code, out = self.run_check(NoModel())
+        self.assertEqual(code, 1)
+        self.assertIn("a:1", out)
+
+    def test_working_model(self):
+        code, out = self.run_check(ScriptedBackend([GOOD]))
+        self.assertEqual(code, 0)
+        self.assertIn("valid plan with 7 steps", out)
+
+    def test_model_that_never_returns_valid_json(self):
+        code, out = self.run_check(ScriptedBackend(["nope"]))
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL", out)
+
+    def test_cli_check_and_missing_prompt(self):
+        self.assertEqual(cli_main(["--check", "--demo"]), 0)
+        with self.assertRaises(SystemExit) as ctx:
+            cli_main([])
+        self.assertEqual(ctx.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

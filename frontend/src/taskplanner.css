@@ -1,0 +1,55 @@
+/* Task planner screen (box 1). Uses the palette defined in vision.css. */
+.tp-shell { padding-bottom: 8px; }
+.tp-shell h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
+.tp-status { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; color: var(--muted); font-size: .92rem; }
+.tp-light { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.tp-status.ok .tp-light { background: var(--mint); }
+.tp-status.warn .tp-light { background: var(--amber); }
+.tp-status.off .tp-light { background: var(--coral); }
+
+.tp-form { max-width: 70ch; }
+.tp-label { display: block; font-family: var(--display); font-weight: 700; margin-bottom: 6px; }
+.tp-shell textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 12px 14px;
+  background: var(--mat); border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--bone); font: inherit; margin: 0;
+}
+.tp-shell textarea:disabled { opacity: .6; }
+.tp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 14px; }
+.tp-wait { color: var(--muted); font-size: .92rem; }
+
+.tp-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 18px 0 8px; color: var(--muted); font-size: .92rem; }
+.tp-chip {
+  background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px;
+  color: var(--bone); cursor: pointer; font: inherit; font-size: .9rem;
+}
+.tp-chip:hover:not(:disabled) { border-color: var(--amber); }
+.tp-chip:disabled { opacity: .45; cursor: not-allowed; }
+
+.tp-plan, .tp-clarify { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); max-width: 80ch; }
+.tp-goal { margin: 8px 0 0; }
+.tp-meta { color: var(--muted); font-size: .9rem; margin: 6px 0 16px; }
+.tp-safety { background: rgba(242, 184, 75, .12); border-left: 3px solid var(--amber); padding: 10px 16px; border-radius: 0 var(--radius) var(--radius) 0; margin-bottom: 14px; }
+.tp-safety ul, .tp-assume ul, .tp-clarify ul { margin: 6px 0 0; padding-left: 20px; }
+.tp-assume { color: var(--muted); margin-bottom: 14px; }
+.tp-assume summary, .tp-json summary { cursor: pointer; font-family: var(--display); font-weight: 700; color: var(--bone); }
+.tp-materials { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 28px; }
+.tp-list { margin: 0; padding-left: 20px; }
+
+.tp-steps { list-style: none; counter-reset: tp-step; padding: 0; margin: 26px 0 0; }
+.tp-steps li { counter-increment: tp-step; position: relative; padding: 0 0 22px 52px; }
+.tp-steps li::before {
+  content: counter(tp-step); position: absolute; left: 0; top: 0; width: 34px; height: 34px;
+  display: grid; place-items: center; border-radius: 50%; background: var(--amber); color: #2a1e00;
+  font-family: var(--display); font-weight: 700;
+}
+.tp-steps h3 { font-size: 1.1rem; margin-bottom: 4px; }
+.tp-steps p { margin: 4px 0; }
+.tp-expect b, .tp-mistakes b { color: var(--mint); margin-right: 6px; font-weight: 600; }
+.tp-mistakes b { color: var(--coral); }
+.tp-json { margin-top: 10px; }
+.tp-json button { margin: 12px 0; }
+.tp-json pre {
+  background: var(--mat-deep); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px; overflow: auto; max-height: 420px; font-size: .82rem; margin: 0;
+}
