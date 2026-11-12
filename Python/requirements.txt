@@ -2,3 +2,7 @@ flask
 flask-cors
 python-dotenv
 requests
+sounddevice
+faster-whisper
+numpy
+opencv-python-headless

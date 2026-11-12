@@ -6,12 +6,16 @@ from flask_cors import CORS
 
 from downloadLegoInstructions import download_instructions
 from jarvis_vision.api import vision_bp
+from jarvis_instructions.api import instructions_bp
+from jarvis_loop.api import loop_bp
 
 load_dotenv()  # reads GEMINI_API_KEY from the project .env
 
 app = Flask(__name__)
 CORS(app)
 app.register_blueprint(vision_bp)
+app.register_blueprint(instructions_bp)
+app.register_blueprint(loop_bp)
 
 OUT_DIR = Path(__file__).parent / "instructions"
 

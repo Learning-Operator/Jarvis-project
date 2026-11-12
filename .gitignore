@@ -223,3 +223,9 @@ __marimo__/
 node_modules/
 frontend/dist/
 Python/instructions/
+
+# JARVIS runtime output
+narration*.jsonl
+feedback.jsonl
+tmp_narration.jsonl
+snapshots/
