@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 // "Check my work": send a photo of the workspace and ask whether this step looks done.
 // The answer is the vision model's judgement from one photo, and the card says so.
 export default function CheckWork({ build, step }) {
+  const input = useRef(null);
   const [state, setState] = useState({ busy: false, error: "", result: null });
 
   async function send(file) {
@@ -26,11 +27,11 @@ export default function CheckWork({ build, step }) {
   const verdict = result && (result.step_done === true ? "done" : result.step_done === false ? "notyet" : "unsure");
   return (
     <div className="vp-check">
-      <label className="vp-ghost vp-checkbtn">
-        {busy ? "Looking at your work…" : "Check my work with a photo"}
-        <input type="file" accept="image/*" capture="environment" hidden disabled={busy}
-               onChange={(e) => { send(e.target.files?.[0]); e.target.value = ""; }} />
-      </label>
+      <button className="vp-checkbtn" type="button" disabled={busy} onClick={() => input.current?.click()}>
+        {busy ? "Checking photo…" : "Check work with a photo"}
+      </button>
+      <input ref={input} type="file" accept="image/*" capture="environment" hidden disabled={busy}
+             onChange={(e) => { send(e.target.files?.[0]); e.target.value = ""; }} />
       {error && <div className="vp-error" role="alert"><b>That did not work.</b>{error}</div>}
       {result && (
         <div className={`vp-verdict ${verdict}`} role="status">

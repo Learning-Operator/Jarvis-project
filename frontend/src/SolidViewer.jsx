@@ -72,7 +72,7 @@ function buildMesh(p, current) {
  * Draws a build in 3D. `step` = show parts through that step (the parts added in it are highlighted);
  * omit it to show the finished build. Drag to turn it, scroll to zoom.
  */
-export default function SolidViewer({ build, step, interactive = true, spin = false, label = "3D view of the build" }) {
+export default function SolidViewer({ build, step, highlight = true, interactive = true, spin = false, label = "3D view of the build" }) {
   const host = useRef(null);
   const three = useRef(null);
   const [problem, setProblem] = useState("");
@@ -173,8 +173,8 @@ export default function SolidViewer({ build, step, interactive = true, spin = fa
 
     while (t.parts.children.length) t.parts.remove(t.parts.children[0]);
     const through = step ?? Infinity;
-    parts.filter((p) => p.step <= through).forEach((p) => t.parts.add(buildMesh(p, step != null && p.step === step)));
-  }, [build, step, interactive, spin]);
+    parts.filter((p) => p.step <= through).forEach((p) => t.parts.add(buildMesh(p, highlight && step != null && p.step === step)));
+  }, [build, step, highlight, interactive, spin]);
 
   return (
     <div className="vp-3d" role="img" aria-label={label}>

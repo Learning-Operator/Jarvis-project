@@ -147,7 +147,10 @@ export default function VisionPanel() {
   const totalParts = (result?.items || []).reduce((n, i) => n + i.count, 0);
   const buildName = builds.find((b) => b.id === buildId)?.name;
 
-  if (chosen) return <Walkthrough build={chosen} onBack={() => setChosen(null)} />;
+  if (chosen) {
+    return <Walkthrough build={chosen} photoUrl={pileIsVideo ? "" : pileUrl} sightings={boxes}
+                        onBack={() => setChosen(null)} />;
+  }
 
   const loadingSteps = [
     { id: "a", title: "Sending your photo", detail: "" },
@@ -155,16 +158,17 @@ export default function VisionPanel() {
   ];
 
   return (
-    <div className="vp-shell">
+    <div className="vp-shell vp-home">
       <header className="vp-head">
-        <h1>What do I have?</h1>
-        <p>Upload your parts and tell Jarvis what you want to make. You’ll review the parts list before getting build ideas.</p>
+        <span className="vp-wordmark">Jarvis</span>
+        <h1>Build with what you have.</h1>
+        <p>Start with a photo of your parts.</p>
       </header>
 
       <form className="vp-intake" onSubmit={run}>
         <div className="vp-inputs">
           <div className="vp-uploads">
-            <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={setPile} />
+            <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={(file) => { if (!loading) { setPile(file); setResult(null); } }} />
             <Drop title="Reference build" hint="Optional photo of what you’re building" file={target} onFile={setTarget} />
           </div>
           <div className="vp-constraints">
@@ -173,10 +177,8 @@ export default function VisionPanel() {
               <span>Optional</span>
             </div>
             <textarea id="vp-project-prompt" rows={4} maxLength={1000} value={constraints}
-                      aria-describedby="vp-project-hint"
                       placeholder="A small desk organizer I can make in 15 minutes, with no cutting."
                       onChange={(e) => setConstraints(e.target.value)} />
-            <p id="vp-project-hint">Describe a goal, a style, or a constraint for your build ideas.</p>
           </div>
         </div>
         <div className="vp-intake-footer">
@@ -225,11 +227,17 @@ export default function VisionPanel() {
           </div>
 
           <div className="vp-col">
-            <section>
-              <h2>How I got this</h2>
-              <p className="lede">Each step below is something that actually ran for this photo.</p>
-              <Trace steps={result ? result.trace : loadingSteps} shown={result ? shown : 1} loading={loading || (result && shown < traceLen)} />
-            </section>
+            {loading ? (
+              <section>
+                <h2>Scanning your parts</h2>
+                <Trace steps={loadingSteps} shown={1} loading />
+              </section>
+            ) : result && (
+              <details className="vp-scan-details">
+                <summary>Scan details</summary>
+                <Trace steps={result.trace} shown={shown} loading={shown < traceLen} />
+              </details>
+            )}
 
             {result && (
               <>

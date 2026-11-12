@@ -87,14 +87,14 @@ function frameOf(build) {
 }
 
 /** Draws a breadboard build. `step` = show parts through that step, highlighting the ones added in it. */
-export default function BoardViewer({ build, step, label = "Breadboard view of the build" }) {
+export default function BoardViewer({ build, step, highlight = true, label = "Breadboard view of the build" }) {
   const last = step ?? build.steps.length;
   const drawn = [];
   let skipped = 0;
   for (const s of build.steps) {
     if (s.index > last) continue;
     for (const e of s.adds) {
-      if (pinsOf(e)) drawn.push({ e, hot: step != null && s.index === step });
+      if (pinsOf(e)) drawn.push({ e, hot: highlight && step != null && s.index === step });
       else skipped += 1;
     }
   }
