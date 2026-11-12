@@ -92,16 +92,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--idle-after", type=float, default=10.0, help="seconds without progress before a hint")
     args = ap.parse_args(argv)
     try:
-        build = BuildSpec.from_dict(json.loads(Path(args.build).read_text()))
-    except (OSError, KeyError, TypeError, ValueError) as exc:
+        build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
+        outputs = [ConsoleOutput(verbose=args.verbose)]
+        if args.log:
+            outputs.append(JsonlLog(args.log))
+        pipeline = MonitorPipeline(SceneDetector(), build, stable_frames=STABLE_FRAMES)
+        engine = LoopEngine(pipeline, outputs=outputs, idle_after=args.idle_after)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         print(f"Could not read the build file: {exc!r}", file=sys.stderr)
         return 2
-
-    outputs = [ConsoleOutput(verbose=args.verbose)]
-    if args.log:
-        outputs.append(JsonlLog(args.log))
-    pipeline = MonitorPipeline(SceneDetector(), build, stable_frames=STABLE_FRAMES)
-    engine = LoopEngine(pipeline, outputs=outputs, idle_after=args.idle_after)
     print(f"Build: {build.name} ({len(build.steps)} steps), scripted run\n")
     run(build, script(build, mistake_step=min(2, len(build.steps)), idle_wait=args.idle_after + 1), engine)
     return 0

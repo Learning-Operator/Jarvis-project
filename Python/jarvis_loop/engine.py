@@ -62,6 +62,9 @@ class LoopEngine:
     ) -> None:
         """``gate``: optional object with ``update(frame) -> bool`` (e.g. preprocess.FrameGate);
         frames it rejects never reach the detector."""
+        indexes = [s.index for s in pipeline.build.steps]
+        if not indexes or indexes != list(range(1, len(indexes) + 1)):
+            raise ValueError(f"build steps must be numbered 1 to N in order, got {indexes}")
         self.pipeline = pipeline
         self.build = pipeline.build
         self.advisor = advisor
@@ -73,6 +76,7 @@ class LoopEngine:
         self.last_result: Optional[VerificationResult] = None
         self._last_activity = 0.0
         self._started = False
+        self._vision_error: Optional[str] = None  # the failure already reported, until vision works again
 
     @property
     def finished(self) -> bool:
@@ -85,6 +89,8 @@ class LoopEngine:
     # ------------------------------------------------------------------ inputs
 
     def start(self, t: float) -> List[LoopEvent]:
+        if self._started:
+            return []
         self._started = True
         return self._emit([self._step_event(t)], t)
 
@@ -94,8 +100,12 @@ class LoopEngine:
         if self.gate is not None and not self.gate.update(frame):
             return []
         t0 = self.clock()
-        result = self.pipeline.process(frame, t)
+        try:
+            result = self.pipeline.process(frame, t)
+        except Exception as exc:  # a detector that fails (bad frame, network) must not stop the loop
+            return self._vision_failed(exc, t)
         vision_ms = _ms(self.clock() - t0)
+        self._vision_error = None
         if result is None:
             return []
 
@@ -139,6 +149,15 @@ class LoopEngine:
         return self._emit([self._advice(t, "idle")], t)
 
     # ----------------------------------------------------------------- helpers
+
+    def _vision_failed(self, exc: Exception, t: float) -> List[LoopEvent]:
+        """Warn once per failure, not once per frame; the next frame is tried as usual."""
+        detail = f"{type(exc).__name__}: {exc}"
+        if detail == self._vision_error:
+            return []
+        self._vision_error = detail
+        return self._emit([LoopEvent("warning", t, self.pipeline.step, "I can't check the build right now.",
+                                     source="rules", detail=detail)], t)
 
     def _step_event(self, t: float) -> LoopEvent:
         step = self.step

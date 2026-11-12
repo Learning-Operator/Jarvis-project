@@ -59,8 +59,9 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
             line = commands.get_nowait().strip()
             if line.lower() == "q":
                 return engine
-            if line.lower() == "c" and snapshot is not None:
-                print(f"saved {snapshot(frame)}")
+            if line.lower() == "c":
+                if snapshot is not None:
+                    print(f"saved {snapshot(frame)}")
             elif line:
                 engine.on_speech(line, t)
         engine.on_frame(frame, t)
@@ -70,6 +71,17 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
     if lost():
         engine.on_camera_lost(t)
     return engine
+
+
+def unsupported(build: BuildSpec) -> Tuple[Optional[str], Optional[str]]:
+    """(error, warning) for a build the top-down color-grid detector cannot follow."""
+    if build.domain != "lego":
+        return f"the camera detector only sees LEGO builds, and this build is {build.domain!r}", None
+    stacked = [s.index for s in build.steps if any(len(e.location) > 2 and e.location[2] for e in s.adds)]
+    if stacked:
+        return None, (f"step(s) {', '.join(map(str, stacked))} stack parts on top of others; the camera "
+                      "detector sees flat builds only, so those steps will not be recognised")
+    return None, None
 
 
 def _stdin_lines() -> "queue.Queue[str]":
@@ -84,10 +96,7 @@ def _stdin_lines() -> "queue.Queue[str]":
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    import cv2
-
-    from jarvis_vision.detectors.color_grid import ColorGridDetector
-    from jarvis_vision.preprocess import BoardCalibration, FrameGate
+    from jarvis_vision.preprocess import BoardCalibration
 
     from .camera import FrameSource
 
@@ -108,17 +117,34 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = ap.parse_args(argv)
 
     try:
-        build = BuildSpec.from_dict(json.loads(Path(args.build).read_text()))
+        build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
+        error, warning = unsupported(build)
+        if error:
+            raise ValueError(error)
+        if warning:
+            print(f"Warning: {warning}.", file=sys.stderr)
         calibration = None
         if args.calibration:
-            calibration = BoardCalibration.from_dict(json.loads(Path(args.calibration).read_text()))
+            calibration = BoardCalibration.from_dict(
+                json.loads(Path(args.calibration).read_text(encoding="utf-8")))
         elif not (args.studs_x and args.studs_y):
             print("Give --calibration, or --studs-x and --studs-y to calibrate from the markers.", file=sys.stderr)
             return 2
         source = FrameSource(args.video if args.video else args.camera)
-    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
         print(f"Could not start: {exc}", file=sys.stderr)
         return 2
+    try:
+        return _run(args, build, calibration, source)
+    finally:
+        source.close()  # also when calibration fails or the user quits
+
+
+def _run(args: argparse.Namespace, build: BuildSpec, calibration: Any, source: Any) -> int:
+    import cv2
+
+    from jarvis_vision.detectors.color_grid import ColorGridDetector
+    from jarvis_vision.preprocess import FrameGate
 
     frames = source.frames()
     if calibration is None:
@@ -130,21 +156,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         print("Calibrated.")
         if args.save_calibration:
-            Path(args.save_calibration).write_text(json.dumps(calibration.to_dict(), indent=2))
+            Path(args.save_calibration).write_text(json.dumps(calibration.to_dict(), indent=2),
+                                                   encoding="utf-8")
             print(f"Saved calibration to {args.save_calibration}")
 
-    try:
-        detector = ColorGridDetector(calibration, args.background)
-    except ValueError as exc:
-        print(f"Could not start: {exc}", file=sys.stderr)
-        return 2
     outputs = [ConsoleOutput(verbose=args.verbose)]
     if args.log:
         outputs.append(JsonlLog(args.log))
-    # FrameGate passes one frame per settle, so the pipeline must not wait for repeats.
-    pipeline = MonitorPipeline(detector, build, stable_frames=1)
-    engine = LoopEngine(pipeline, outputs=outputs, gate=FrameGate(still_frames=args.still_frames),
-                        idle_after=args.idle_after)
+    try:
+        detector = ColorGridDetector(calibration, args.background)
+        # FrameGate passes one frame per settle, so the pipeline must not wait for repeats.
+        pipeline = MonitorPipeline(detector, build, stable_frames=1)
+        engine = LoopEngine(pipeline, outputs=outputs, gate=FrameGate(still_frames=args.still_frames),
+                            idle_after=args.idle_after)
+    except ValueError as exc:
+        print(f"Could not start: {exc}", file=sys.stderr)
+        return 2
 
     shots = Path(args.snapshots)
     count = [0]

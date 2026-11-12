@@ -62,6 +62,8 @@ after something moved. Because that already filters noise, the pipeline runs wit
 | User speaks | An answer, always |
 | No progress for `idle_after` s (default 30) | A hint |
 | Last step correct | Build complete |
+| Detector fails (bad frame, network) | A warning, once per failure; the loop keeps running |
+| Camera lost | A warning |
 
 Plain progress and hand-in-frame produce no speech. The pipeline already smooths frames and
 reports only state changes, so the model is called a few times per step, not per frame.

@@ -6,8 +6,10 @@
         ...
     source.lost                             # True if a webcam stopped giving frames
 
-A webcam that fails ``max_failures`` reads in a row is treated as lost. A video
-file simply ends; its timestamps come from the file, so replays are repeatable.
+A webcam that fails ``max_failures`` reads in a row (``retry_delay`` seconds apart,
+so about 1.5 s by default) is treated as lost. A video file simply ends; its
+timestamps come from the file, so replays are repeatable. ``close()`` releases
+the camera; it is also released when ``frames()`` ends.
 
 Needs opencv-python-headless.
 """
@@ -22,11 +24,14 @@ import cv2
 class FrameSource:
     def __init__(self, source: Union[int, str], max_failures: int = 30,
                  clock: Callable[[], float] = time.monotonic,
+                 retry_delay: float = 0.05, sleep: Callable[[float], None] = time.sleep,
                  open_capture: Callable[[Union[int, str]], Any] = cv2.VideoCapture) -> None:
         self.source = source
         self.is_file = isinstance(source, str)
         self.max_failures = max_failures
         self.clock = clock
+        self.retry_delay = retry_delay
+        self.sleep = sleep
         self.lost = False
         self._cap = open_capture(source)
         if not self._cap.isOpened():
@@ -49,6 +54,7 @@ class FrameSource:
                     if failures >= self.max_failures:
                         self.lost = True
                         return
+                    self.sleep(self.retry_delay)  # failed reads can return at once; give the camera time
                     continue
                 failures = 0
                 if self.is_file:
@@ -60,4 +66,7 @@ class FrameSource:
                 index += 1
                 yield t, frame
         finally:
-            self._cap.release()
+            self.close()
+
+    def close(self) -> None:
+        self._cap.release()

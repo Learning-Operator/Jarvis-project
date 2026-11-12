@@ -12,7 +12,7 @@ try:
     import numpy as np
 
     from jarvis_loop.camera import FrameSource
-    from jarvis_loop.live import calibrate, main as live_main, run_live
+    from jarvis_loop.live import calibrate, main as live_main, run_live, unsupported
     from jarvis_vision.colors import LEGO_COLORS, hex_to_rgb
     from jarvis_vision.detectors.color_grid import ColorGridDetector
     from jarvis_vision.preprocess import BoardCalibration, FrameGate, marker_sheet
@@ -173,9 +173,17 @@ class FrameSourceTests(unittest.TestCase):
 
     def test_camera_is_lost_after_repeated_failures(self):
         cap = FakeCapture([(True, "a")])
-        source = FrameSource(0, max_failures=3, clock=lambda: 0.0, open_capture=lambda s: cap)
+        waits = []
+        source = FrameSource(0, max_failures=3, clock=lambda: 0.0, retry_delay=0.5, sleep=waits.append,
+                             open_capture=lambda s: cap)
         self.assertEqual(len(list(source.frames())), 1)
         self.assertTrue(source.lost)
+        self.assertTrue(cap.released)
+        self.assertEqual(waits, [0.5, 0.5])  # failed reads are spaced out, not spun through
+
+    def test_close_releases_a_camera_that_was_never_read(self):
+        cap = FakeCapture([(True, "a")])
+        FrameSource(0, open_capture=lambda s: cap).close()
         self.assertTrue(cap.released)
 
     def test_video_file_ends_without_being_lost_and_uses_its_fps(self):
@@ -229,6 +237,10 @@ class RunLiveTests(unittest.TestCase):
         self.assertEqual(len(taken), 1)
         self.assertNotIn("user", [e.kind for e in self.events])
 
+    def test_c_without_a_snapshot_function_is_not_speech(self):
+        run_live(self.engine, self.frames, self.commands("c"))
+        self.assertNotIn("user", [e.kind for e in self.events])
+
     def test_lost_camera_is_reported(self):
         run_live(self.engine, self.frames, lost=lambda: True)
         self.assertEqual(self.events[-1].kind, "warning")
@@ -277,6 +289,33 @@ class MainTests(unittest.TestCase):
             self.assertIn("Build complete", out.getvalue())
             kinds = [json.loads(line)["kind"] for line in log.read_text().splitlines()]
         self.assertEqual(kinds.count("step"), 3)
+
+    def test_camera_is_released_when_the_user_quits(self):
+        cap = FakeCapture([(True, photograph(render_board(parts(0))))] * 5)
+        commands = queue.Queue()
+        commands.put("q")
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = Path(tmp) / "cal.json"
+            cal.write_text(json.dumps(BoardCalibration(PHOTO_CORNERS, SX, SY, PPS).to_dict()))
+            with mock.patch("jarvis_loop.live._stdin_lines", return_value=commands),                     mock.patch("jarvis_loop.camera.FrameSource",
+                               side_effect=lambda source: FrameSource(source, open_capture=lambda s: cap)),                     redirect_stdout(io.StringIO()):
+                self.assertEqual(live_main([str(ROOT / "examples/builds/flat_demo.json"),
+                                            "--calibration", str(cal)]), 0)
+        self.assertTrue(cap.released)
+
+    def test_builds_the_camera_cannot_follow(self):
+        def build(name):
+            return BuildSpec.from_dict(json.loads((ROOT / f"examples/builds/{name}.json").read_text()))
+
+        self.assertEqual(unsupported(FLAT), (None, None))
+        self.assertIn("generic", unsupported(build("led_circuit"))[0])
+        error, warning = unsupported(build("tiny_tower"))
+        self.assertIsNone(error)
+        self.assertIn("step(s) 2, 3", warning)
+        with redirect_stderr(io.StringIO()) as err:
+            code = live_main([str(ROOT / "examples/builds/led_circuit.json"), "--studs-x", "16", "--studs-y", "12"])
+        self.assertEqual(code, 2)
+        self.assertIn("only sees LEGO builds", err.getvalue())
 
     def test_needs_a_calibration_or_board_size(self):
         with redirect_stderr(io.StringIO()) as err:

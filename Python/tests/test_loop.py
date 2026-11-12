@@ -8,7 +8,7 @@ from pathlib import Path
 from jarvis_loop import ConsoleOutput, JsonlLog, LoopEngine, LoopEvent, fallback_advice
 from jarvis_loop.advice import AdviceRequest
 from jarvis_loop.demo import SceneDetector, main as demo_main, mistaken, run, script
-from jarvis_vision.models import BuildSpec, Entity, SceneState
+from jarvis_vision.models import BuildSpec, Entity, SceneState, StepSpec
 from jarvis_vision.pipeline import MonitorPipeline
 
 BUILDS = Path(__file__).resolve().parent.parent / "examples" / "builds"
@@ -154,6 +154,43 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len(h.engine.tick(18.0)), 1)
 
 
+class RobustnessTests(unittest.TestCase):
+    def test_start_twice_announces_once(self):
+        h = Harness()
+        self.assertEqual(len(h.engine.start(0.0)), 1)
+        self.assertEqual(h.engine.start(1.0), [])
+
+    def test_failing_detector_warns_once_and_the_loop_recovers(self):
+        h = Harness()
+        h.engine.start(0.0)
+        good = h.engine.pipeline.detector
+
+        class Broken:
+            def detect(self, frame, timestamp):
+                raise RuntimeError("network down")
+
+        h.engine.pipeline.detector = Broken()
+        events = h.show(h.through(1))
+        self.assertEqual(h.kinds(events), ["warning"])
+        self.assertEqual(events[0].detail, "RuntimeError: network down")
+        h.engine.pipeline.detector = good
+        self.assertEqual(h.kinds(h.show(h.through(1))), ["status", "step"])
+        h.engine.pipeline.detector = Broken()
+        self.assertEqual(h.kinds(h.show(h.through(1), n=1)), ["warning"])  # a new failure is reported again
+
+    def test_scene_from_another_domain_is_a_warning_not_a_crash(self):
+        h = Harness()
+        h.engine.start(0.0)
+        scene = SceneState(timestamp=0.0, entities=[], domain="generic")
+        self.assertEqual(h.kinds(h.engine.on_frame(scene, 1.0)), ["warning"])
+
+    def test_builds_the_pipeline_cannot_step_through_are_rejected(self):
+        step = load().steps[0]
+        for steps in ([], [StepSpec(0, "a", step.adds)], [StepSpec(1, "a", step.adds), StepSpec(3, "b", [])]):
+            with self.assertRaises(ValueError):
+                LoopEngine(MonitorPipeline(SceneDetector(), BuildSpec("x", "x", steps)))
+
+
 class AdvisorTests(unittest.TestCase):
     def test_advisor_gets_context_and_its_reply_is_used(self):
         advisor = FakeAdvisor()
@@ -272,6 +309,14 @@ class DemoTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(demo_main(["no/such/build.json"]), 2)
         self.assertIn("Could not read the build file", err.getvalue())
+
+    def test_main_rejects_a_build_without_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "empty.json"
+            path.write_text(json.dumps({"build_id": "empty", "steps": []}))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(demo_main([str(path)]), 2)
+        self.assertIn("numbered 1 to N", err.getvalue())
 
 
 if __name__ == "__main__":
