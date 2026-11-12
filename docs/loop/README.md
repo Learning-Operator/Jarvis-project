@@ -15,12 +15,27 @@ The loop follows two kinds of task:
 | Exact build (`examples/builds/`) | a build spec with every part and position | measuring: detector + verifier |
 | Plain-language plan (`examples/instructions/`) | `jarvis_instructions`, from what the user typed | the vision model judging a photo against the step's `expected_result` |
 
-## For a web page
+## On the web page
 
-`jarvis_loop/api.py` (`/api/loop/...`, registered in `Python/server.py`) runs the loop for a browser:
-create a session for a plan, send camera frames and typed or recorded speech, and get back the
-events the loop produced. The routes and the event format are documented at the top of that file.
-The page that uses it is a separate piece of frontend work.
+The whole assistant in the browser, using the browser's camera and microphone:
+
+```bash
+cd Python && python server.py        # needs GEMINI_API_KEY in .env (see the main README)
+cd frontend && npm install && npm run dev      # then open http://localhost:5173
+```
+
+1. Under **What do you want to do?** type a task and press **Plan it** (needs the instruction model's
+   server), or load a saved example (needs nothing).
+2. Under the plan, press **Start live guidance** and allow the camera.
+3. Work. Jarvis reads each step aloud, looks when your hands are away and the table is still, and
+   says what to fix. The badge under the camera shows its last verdict and what it saw.
+4. Type a question, or press **Talk instead**, speak, and press **Stop and send** (transcribed on the
+   server with Whisper). **Look now** makes Jarvis check at once. **This step is done** moves on when
+   the camera cannot see the result.
+
+The page talks to `jarvis_loop/api.py` (`/api/loop/...`, documented at the top of that file): it
+creates a session for the plan, sends about one camera frame a second, and shows the events that
+come back. If the status line says live guidance is off, the server has no `GEMINI_API_KEY`.
 
 ## Try it (no camera, mic or model needed)
 
@@ -144,7 +159,7 @@ reports only state changes, so the model is called a few times per step, not per
 
 - The advisor is called on the loop's thread, so frames wait while the model answers. The Gemini
   call is capped at 15 s with one retry, then the rules answer.
-- Output is text and events only: JARVIS does not speak aloud. A page can read the events out.
+- Spoken output is on the web page only (the browser's voice); the terminal prints text.
 - The HTTP API follows plans only. Exact LEGO builds with marker calibration run from the terminal.
 - Web sessions live in the server's memory: one server process, lost on restart.
 - `--gemini` and `--mic` have been tested with a fake model and synthesized speech, not yet with a
