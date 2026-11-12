@@ -13,14 +13,14 @@ INV = [InventoryItem("phillips_screwdriver", {}, 1, .9), InventoryItem("wood_scr
        InventoryItem("scrap_wood", {}, 2, .7)]
 
 
-def part(kind, count=1, from_photo=True):
-    return {"kind": kind, "count": count, "from_photo": from_photo}
+def part(kind, count=1, **attributes):
+    return {"kind": kind, "count": count, **attributes}
 
 
 GOOD = {"name": "Phone stand", "description": "Holds a phone upright.", "steps": [
     {"instruction": "Stack the two boards.", "parts": [part("scrap_wood", 2)]},
-    {"instruction": "Drive four screws.", "tip": "Keep fingers clear.", "parts": [part("wood_screw", 4), part("phillips_screwdriver")]},
-    {"instruction": "Wipe it clean.", "parts": [part("paper_towel", 1, False)]}]}
+    {"instruction": "Drive four screws.", "tip": "Keep fingers clear.", "parts": [part("wood_screw", 4, size="small"), part("phillips_screwdriver")]},
+    {"instruction": "Set it upright.", "parts": []}]}
 
 
 def build_of(d):
@@ -36,10 +36,11 @@ class General(unittest.TestCase):
         self.assertIn("anything", known_domains())
         self.assertIs(get_adapter("anything"), ANYTHING)
 
-    def test_good_project_has_only_an_extras_warning(self):
+    def test_good_project_uses_only_inventory(self):
         rep = check_project(build_of(GOOD), INV)
         self.assertTrue(rep.ok)
-        self.assertEqual([i.code for i in rep.issues], ["extras"])
+        self.assertEqual(rep.issues, [])
+        self.assertEqual(rep.parts, 7)
         self.assertEqual(rep.unchecked, rep.parts)       # nothing here is physically verified
 
     def test_tip_is_folded_into_the_instruction(self):
@@ -49,13 +50,15 @@ class General(unittest.TestCase):
         d = {"name": "x", "steps": [{"instruction": "i", "parts": [part("hammer")]}]}
         self.assertEqual(codes(d), ["not_in_photo"])
 
-    def test_too_many_and_not_enough(self):
-        d = {"name": "x", "steps": [{"instruction": "i", "parts": [part("wood_screw", 9)]}]}
+    def test_counts_and_unlisted_extras(self):
+        d = {"name": "x", "steps": [{"instruction": "i", "parts": [part("wood_screw", 9, size="small")]}]}
         self.assertEqual(codes(d), ["not_enough_parts"])
-        many = {"name": "x", "steps": [{"instruction": "i", "parts": [part(k, 1, False) for k in "abcd"]}]}
-        self.assertIn("too_many_extras", codes(many))
+        extra = {"name": "x", "steps": [{"instruction": "i", "parts": [part("tape", from_photo=False)]}]}
+        self.assertEqual(codes(extra), ["unlisted_extra"])
+        wrong_size = {"steps": [{"parts": [part("wood_screw", size="large")]}]}
+        self.assertEqual(codes(wrong_size), ["not_enough_parts"])
 
-    def test_need_ignores_extras_and_sums_counts(self):
+    def test_need_sums_counts(self):
         self.assertEqual([(i.kind, i.count) for i in need_of(build_of(GOOD))],
                          [("phillips_screwdriver", 1), ("scrap_wood", 2), ("wood_screw", 4)])
 
@@ -70,7 +73,7 @@ class General(unittest.TestCase):
     def test_prompt(self):
         text = design_prompt(INV, 3, ANYTHING)
         self.assertIn("1 x phillips_screwdriver", text)
-        self.assertIn("from_photo", text)
+        self.assertIn("size small", text)
 
     def test_designer_end_to_end(self):
         class M:
@@ -144,14 +147,24 @@ class Api(unittest.TestCase):
     def test_options_for_anything(self):
         items = [{"kind": "wood_screw", "attributes": {}, "count": 6}, {"kind": "scrap_wood", "attributes": {}, "count": 2}]
         class M:
-            api_key = "k"
+            def __init__(self):
+                self.prompts = []
+
             def complete(self, prompt, temperature=0.8):
+                self.prompts.append(prompt)
                 return json.dumps({"designs": [GOOD]})
-        self.app.config["VISION_RECOGNIZER"] = M()
-        body = self.client.post("/api/vision/options", json={"items": items, "domain": "anything", "generate": True}).get_json()
+
+        model = M()
+        self.app.config["VISION_RECOGNIZER"] = model
+        payload = {"items": items, "domain": "anything", "generate": True, "constraints": "No cutting"}
+        body = self.client.post("/api/vision/options", json=payload).get_json()
         self.assertEqual(body["library"], [])
-        # the screwdriver is not in this list, so the design that needs it is rejected
         self.assertEqual(body["generated"], [])
+        self.assertEqual(len(model.prompts), 2)
+        self.assertTrue(all("No cutting" in prompt for prompt in model.prompts))
+        self.assertIn("phillips screwdriver", model.prompts[1])
+        invalid = self.client.post("/api/vision/options", json={**payload, "constraints": ["No cutting"]})
+        self.assertEqual(invalid.status_code, 400)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,9 @@ def _label(kind: str, attrs: Dict[str, Any]) -> str:
 
 
 def compare(need: Sequence[InventoryItem], have: Sequence[InventoryItem]) -> InventoryReport:
-    have_left: Dict[Any, int] = {_key(h.kind, h.attributes): h.count for h in have}
+    have_left: Counter = Counter()
+    for h in have:
+        have_left[_key(h.kind, h.attributes)] += h.count
     attrs_of = {_key(h.kind, h.attributes): h.attributes for h in have}
     rep = InventoryReport()
     short: List[Tuple[Any, InventoryItem, int]] = []

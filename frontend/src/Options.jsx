@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import Viewer from "./Viewer.jsx";
 
-function Card({ option, kind, onChoose }) {
+function Card({ option, onChoose }) {
   const fits = option.complete ?? true;
   return (
     <li className="vp-option">
@@ -10,7 +10,7 @@ function Card({ option, kind, onChoose }) {
         <h3>{option.name}</h3>
         {option.description && <p>{option.description}</p>}
         <p className={`vp-fit ${fits ? "yes" : "no"}`}>
-          {kind === "generated" || fits ? "You have every part" : `Missing ${option.missing} part${option.missing === 1 ? "" : "s"}`}
+          {fits ? "All listed parts available" : `Missing ${option.missing} part${option.missing === 1 ? "" : "s"}`}
           <span> · {option.parts} parts · {option.build.steps.length} steps</span>
         </p>
         {option.warnings?.length > 0 && <p className="vp-warn">{option.warnings[0]}</p>}
@@ -60,7 +60,7 @@ function Fixer({ rows, setRows, solids, sizing, onSize }) {
   );
 }
 
-export default function Options({ items, domain = "lego", onChoose }) {
+export default function Options({ items, domain = "lego", constraints = "", onChoose }) {
   const [state, setState] = useState({ loading: "", error: "", data: null });
   const [rows, setRows] = useState(items);
   const solids = domain === "objects3d";
@@ -91,30 +91,37 @@ export default function Options({ items, domain = "lego", onChoose }) {
     if (solids && items.length) fillSizes(items);
   }, [items]);                                    // eslint-disable-line react-hooks/exhaustive-deps
   const usable = rows.filter((r) => r.kind.trim());
-  const ready = !solids || (usable.length > 0 && usable.every(sized));
+  const ready = usable.length > 0 && (!solids || usable.every(sized));
+  const designInputs = JSON.stringify({ items: usable, domain, constraints });
 
   async function load(generate) {
     setState((s) => ({ ...s, loading: generate ? "design" : "library", error: "" }));
     try {
       const response = await fetch("/api/vision/options", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: usable, generate, n: 4, domain }),
+        body: JSON.stringify({ items: usable, generate, n: 4, domain, ...(generate && { constraints }) }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
-      setState((s) => ({ loading: "", error: "", data: generate ? data : { ...data, generated: s.data?.generated || [] } }));
+      setState((s) => ({
+        loading: "", error: "", data,
+        design: generate ? { inputs: designInputs, options: data.generated, notes: data.notes } : s.design,
+      }));
     } catch (err) {
       setState((s) => ({ ...s, loading: "", error: err.message }));
     }
   }
 
-  const { data, loading, error } = state;
+  const { data, loading, error, design } = state;
+  const currentDesign = design?.inputs === designInputs ? design : null;
+  const generated = currentDesign?.options || [];
+  const notes = currentDesign?.notes || [];
   const fitting = data?.library.filter((o) => o.complete) || [];
   const close = data?.library.filter((o) => !o.complete && o.missing <= 4) || [];
   return (
     <section>
       <h2>What can I build?</h2>
-      <p className="lede">{domain === "objects3d" ? "Jarvis designs a 3D stack-and-balance build from exactly the parts you have, then checks it for overlaps, floating parts and toppling. It models only resting and balancing, not glue, screws or tape." : domain === "anything" ? "Jarvis thinks up projects from exactly the parts you have. Check the list first: ideas are only as good as it. Jarvis confirms you have the parts, but it cannot prove an idea works, so use Check my work as you go." : "Jarvis looks through saved builds, and can also design new ones from exactly the parts you have."}</p>
+      <p className="lede">{domain === "objects3d" ? "Jarvis designs a 3D stack-and-balance build from exactly the parts you have, then checks it for overlaps, floating parts and toppling. It models only resting and balancing, not glue, screws or tape." : domain === "anything" ? "Jarvis thinks up projects from exactly the parts you have. Check the list first: ideas are only as good as it. Jarvis checks the listed parts against your inventory. Use Check my work as you go." : "Jarvis looks through saved builds, and can also design new ones from exactly the parts you have."}</p>
       <Fixer rows={rows} setRows={setRows} solids={solids} sizing={sizing} onSize={() => fillSizes(rows)} />
       {sizeNotes.map((n) => <p key={n} className="lede">{n}</p>)}
       <div className="vp-actions" style={{ marginBottom: 18 }}>
@@ -127,22 +134,22 @@ export default function Options({ items, domain = "lego", onChoose }) {
           </button>
         )}
       </div>
-      {loading === "design" && <p className="lede">Asking the model for ideas, then checking each one is really buildable. This can take up to a minute.</p>}
+      {loading === "design" && <p className="lede">Designing ideas and checking them against your parts list. This can take up to a minute.</p>}
       {error && <div className="vp-error" role="alert"><b>That did not work.</b>{error}</div>}
-      {data?.notes.map((n) => <p key={n} className="lede">{n}</p>)}
-      {data && data.generated.length > 0 && (
+      {notes.map((n) => <p key={n} className="lede">{n}</p>)}
+      {generated.length > 0 && (
         <>
           <h3 className="vp-group">Designed for your parts</h3>
-          <ul className="vp-options">{data.generated.map((o) => <Card key={o.id} option={o} kind="generated" onChoose={onChoose} />)}</ul>
+          <ul className="vp-options">{generated.map((o) => <Card key={o.id} option={o} onChoose={onChoose} />)}</ul>
         </>
       )}
       {data && (fitting.length > 0 || close.length > 0) && (
         <>
           <h3 className="vp-group">Saved builds</h3>
-          <ul className="vp-options">{[...fitting, ...close].map((o) => <Card key={o.id} option={o} kind="library" onChoose={onChoose} />)}</ul>
+          <ul className="vp-options">{[...fitting, ...close].map((o) => <Card key={o.id} option={o} onChoose={onChoose} />)}</ul>
         </>
       )}
-      {data && data.generated.length === 0 && fitting.length === 0 && close.length === 0 && !data.notes.length && (
+      {data && generated.length === 0 && fitting.length === 0 && close.length === 0 && !notes.length && (
         <p className="lede">No saved build is within a few parts of what you have. Try "Design something for me".</p>
       )}
     </section>

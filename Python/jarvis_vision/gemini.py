@@ -16,6 +16,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from functools import partial
 from typing import Any, Callable, Dict, Optional, Sequence
 
 from .perception import Recognition, parse_recognition
@@ -54,6 +55,11 @@ class GeminiError(RuntimeError):
             return "Gemini is rate limiting this key. Wait a minute and try again."
         msg = str(self)
         return msg if len(msg) <= 300 else msg[:297] + "..."
+
+
+class GeminiTimeout(GeminiError):
+    def friendly(self) -> str:
+        return "Gemini did not respond in time. Try scanning again."
 
 
 def build_prompt(vocabulary: Optional[Sequence[str]] = None, hint: Optional[str] = None) -> str:
@@ -103,7 +109,11 @@ def _http_post(url: str, headers: Dict[str, str], body: Dict[str, Any], timeout:
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:500]
         raise GeminiError(f"Gemini returned HTTP {exc.code}: {detail}", exc.code) from None
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except TimeoutError:
+        raise GeminiTimeout(f"Gemini request timed out after {timeout:g} seconds") from None
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            raise GeminiTimeout(f"Gemini request timed out after {timeout:g} seconds") from None
         raise GeminiError(f"could not reach Gemini: {exc}") from None
 
 
@@ -123,53 +133,70 @@ class GeminiRecognizer:
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None,
                  transport: Optional[Transport] = None, retries: int = 4,
                  backoff: float = 2.0, sleep: Callable[[float], None] = time.sleep,
-                 fallback_model: Optional[str] = None) -> None:
+                 fallback_model: Optional[str] = None, *, scan_timeout: Optional[float] = None) -> None:
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         self.model = model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL
         # Optional second model to try if the first stays overloaded (set GEMINI_FALLBACK_MODEL).
         self.fallback_model = fallback_model or os.environ.get("GEMINI_FALLBACK_MODEL")
         self._transport = transport or _http_post
+        self.scan_timeout = scan_timeout
         self.retries, self.backoff, self._sleep = retries, backoff, sleep
         # What happened during the most recent work, for showing the process to the user.
         self.stats: Dict[str, Any] = {"calls": 0, "retries": 0, "model": None, "fallback_used": False}
 
-    def _call(self, model: str, headers: Dict[str, str], body: Dict[str, Any]) -> Dict[str, Any]:
+    def _call(self, model: str, headers: Dict[str, str], body: Dict[str, Any], *,
+              scan: bool = False) -> Dict[str, Any]:
         """Call one model, retrying temporary failures with growing pauses (2s, 4s, 8s...)."""
-        for attempt in range(self.retries + 1):
+        retries = self.retries
+        transport = self._transport
+        if scan:
+            if model.startswith("gemini-3.") and "-flash" in model and "-image" not in model:
+                body = {**body, "generationConfig": {**body["generationConfig"],
+                                                    "thinkingConfig": {"thinkingLevel": "LOW"}}}
+            if self.scan_timeout is not None:
+                retries = 0
+                if transport is _http_post:
+                    transport = partial(_http_post, timeout=self.scan_timeout)
+        for attempt in range(retries + 1):
             self.stats["calls"] += 1
             try:
-                reply = self._transport(ENDPOINT.format(model=model), headers, body)
+                reply = transport(ENDPOINT.format(model=model), headers, body)
                 self.stats["model"] = model
                 return reply
             except GeminiError as exc:
-                if not exc.retryable or exc.quota_exhausted or attempt == self.retries:
+                if not exc.retryable or exc.quota_exhausted or attempt == retries:
                     raise
                 self.stats["retries"] += 1
                 self._sleep(self.backoff * (2 ** attempt))
         raise GeminiError("unreachable")  # pragma: no cover
 
-    def _post(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    def _post(self, body: Dict[str, Any], *, scan: bool = False) -> Dict[str, Any]:
         """Send one request: retries, then the optional backup model."""
         if not self.api_key and self._transport is _http_post:
             raise GeminiError("no API key: set GEMINI_API_KEY")
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key or ""}
         try:
-            return self._call(self.model, headers, body)
+            return self._call(self.model, headers, body, scan=scan)
         except GeminiError as exc:
-            if not (exc.retryable and self.fallback_model):
+            timed_out = scan and self.scan_timeout is not None and isinstance(exc, GeminiTimeout)
+            if not self.fallback_model or self.fallback_model == self.model or not (exc.retryable or timed_out):
                 raise
             try:
-                reply = self._call(self.fallback_model, headers, body)
+                reply = self._call(self.fallback_model, headers, body, scan=scan)
                 self.stats["fallback_used"] = True
                 return reply
             except GeminiError as exc2:
+                if timed_out and isinstance(exc2, GeminiTimeout):
+                    raise GeminiTimeout("Both Gemini models timed out") from None
                 raise GeminiError(f"{exc} | backup model {self.fallback_model} also failed: {exc2}",
                                   exc.status) from None
 
-    def complete(self, prompt: str, temperature: float = 0.8) -> str:
+    def complete(self, prompt: str, temperature: float = 0.8, *, system_instruction: Optional[str] = None) -> str:
         """Text in, JSON text out (no image). Used to ask the model to design things."""
         body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        if system_instruction:
+            body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         return extract_text(self._post(body))
 
     def ask_about_image(self, image: bytes, mime: str, prompt: str) -> str:
@@ -181,7 +208,7 @@ class GeminiRecognizer:
         if not self.api_key and self._transport is _http_post:
             raise GeminiError("no API key: set GEMINI_API_KEY")
         body = build_request(image, mime, build_prompt(vocabulary, hint))
-        reply = self._post(body)
+        reply = self._post(body, scan=True)
         try:
             return parse_recognition(extract_text(reply))
         except ValueError as exc:

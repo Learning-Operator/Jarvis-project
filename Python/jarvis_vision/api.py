@@ -198,7 +198,7 @@ def recognize():
 
     recognizer = current_app.config.get("VISION_RECOGNIZER")
     if recognizer is None:
-        recognizer = GeminiRecognizer()
+        recognizer = GeminiRecognizer(scan_timeout=20)
         if not recognizer.api_key:
             return _error("GEMINI_API_KEY is not set on the server", 503)
 
@@ -284,6 +284,10 @@ def options():
     except (KeyError, TypeError, ValueError) as exc:
         return _error(f"invalid items: {exc}", 400)
 
+    constraints = payload.get("constraints", "")
+    if payload.get("generate") and (not isinstance(constraints, str) or len(constraints) > 1000):
+        return _error("'constraints' must be text of at most 1000 characters", 400)
+
     adapter = get_adapter(payload.get("domain"))
     library = []
     for build_id, b in _saved_builds():
@@ -303,7 +307,7 @@ def options():
             if not recognizer.api_key:
                 return _error("GEMINI_API_KEY is not set on the server", 503)
         try:
-            result = propose_designs(have, recognizer, n=n, adapter=adapter)
+            result = propose_designs(have, recognizer, n=n, adapter=adapter, constraints=constraints.strip())
             generated, notes = result.options, result.notes
         except GeminiError as exc:
             notes.append(f"Could not ask the model for designs. {exc.friendly()}")

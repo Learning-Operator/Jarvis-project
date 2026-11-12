@@ -36,8 +36,7 @@ Rules a design must follow:
   on the stud grid. Nothing may float. Two parts must never occupy the same space.
 - Nothing can sit on a tile.
 - Order the steps so each step attaches to what is already built.
-- Keep designs small and recognizable (6 to 20 parts), with 3 to 8 steps. Prefer designs
-  that use several different parts and colors over one tower."""
+- Aim for a small, recognizable design. Use fewer than 6 parts or 3 steps when the inventory is small."""
 
 LEGO_FORMAT = """\
 Reply with JSON only:
@@ -76,19 +75,20 @@ You are given a list of tools and parts that someone has on their table. Propose
 make or do with them.
 Rules a project must follow:
 - Use the parts below by their exact kind names, and never more of a part than its count.
-- You may also use at most 3 very common things that are NOT in the list (for example tape, water, a
-  sheet of paper). Mark each of those with "from_photo": false. Do not rely on anything else.
+- Every necessary tool, material, and consumable must be on the list. Include its count and any
+  listed color, size, and material in the structured parts. Do not invent variants.
+- Count an item when first introduced; refer to it in the instructions when reusing that same item.
 - It must be something one person can really do in under an hour with what is listed. Do not propose
   anything dangerous: no weapons, no fire or heat beyond a normal kitchen, no mains electricity.
 - If a step uses a sharp or hot tool, say so in the step's tip.
-- 3 to 10 steps. Each step is ONE action, written as an instruction to the person, and lists exactly the
-  parts that step uses. Say what the finished thing is and what it is for in the description."""
+- Use up to 10 steps. Each step describes one action and lists the parts it introduces.
+  Say what the finished thing is and what it is for in the description."""
 
 GENERAL_FORMAT = """\
 Reply with JSON only:
 {"designs": [{"name": "...", "description": "what it is and what it is for",
   "steps": [{"instruction": "plain sentence", "tip": "optional short tip or safety note", "parts": [
-     {"kind": "phillips_screwdriver", "count": 1, "from_photo": true}]}]}]}"""
+     {"kind": "phillips_screwdriver", "count": 1}]}]}]}"""
 
 
 def _lego_entity(p: Dict[str, Any]) -> Entity:
@@ -180,7 +180,7 @@ Rules a design must follow:
 - Every part must be directly on the table or directly on top of another part, with its centre of
   gravity over what holds it up, or it will topple.
 - Balls and lying cylinders roll, so prefer to keep them out unless something stops them.
-- Order the steps so each part has something under it when it is placed. 3 to 10 steps.
+- Order the steps so each part has something under it when it is placed. Use up to 10 steps.
 - Make something recognizable (a tower, bridge, shelf, stand, bridge, gate...) and say what it is in the description."""
 
 SOLIDS_FORMAT = """\

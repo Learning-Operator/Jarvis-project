@@ -2,6 +2,7 @@ import json
 import unittest
 
 from jarvis_vision.designer import design_prompt, parse_designs, propose_designs, repair_prompt, usable
+from jarvis_vision.gemini import GeminiRecognizer
 from jarvis_vision.perception import InventoryItem
 
 INV = [InventoryItem("brick_2x4", {"color": "red"}, 2, 0.9),
@@ -49,6 +50,25 @@ class DesignerTests(unittest.TestCase):
         self.assertEqual([o["name"] for o in res.options], ["Float fixed"])
         self.assertIn("not attached", model.prompts[1])
         self.assertEqual(res.rejected, 1)           # the greedy one never got fixed
+
+    def test_gemini_receives_system_rules_on_draft_and_repair(self):
+        requests = []
+        replies = iter([[TOO_MANY], [GOOD]])
+
+        def transport(_url, _headers, body):
+            requests.append(body)
+            reply = json.dumps({"designs": next(replies)})
+            return {"candidates": [{"content": {"parts": [{"text": reply}]}}]}
+
+        model = GeminiRecognizer(api_key="test", transport=transport)
+        result = propose_designs(INV, model, constraints="Keep it under five minutes")
+        self.assertEqual([option["name"] for option in result.options], ["Wall"])
+        self.assertEqual(len(requests), 2)
+        for body in requests:
+            system = body["systemInstruction"]["parts"][0]["text"]
+            self.assertIn("closed inventory", system)
+            self.assertNotIn("Keep it under five minutes", system)
+            self.assertIn("Keep it under five minutes", body["contents"][0]["parts"][0]["text"])
 
     def test_nothing_valid_gives_a_note(self):
         res = propose_designs(INV, FakeModel([FLOATING], [FLOATING]), n=2)

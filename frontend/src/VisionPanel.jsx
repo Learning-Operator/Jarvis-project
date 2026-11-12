@@ -90,6 +90,7 @@ function Ledger({ cls, title, lines, empty }) {
 export default function VisionPanel() {
   const [pile, setPile] = useState(null);
   const [target, setTarget] = useState(null);
+  const [constraints, setConstraints] = useState("");
   const [builds, setBuilds] = useState([]);
   const [buildId, setBuildId] = useState("");
   const [loading, setLoading] = useState(false);
@@ -157,29 +158,42 @@ export default function VisionPanel() {
     <div className="vp-shell">
       <header className="vp-head">
         <h1>What do I have?</h1>
-        <p>Photograph your parts and Jarvis lists what it can see. Add a photo of what you are building and it tells you what is missing.</p>
+        <p>Upload your parts and tell Jarvis what you want to make. You’ll review the parts list before getting build ideas.</p>
       </header>
 
-      <form onSubmit={run}>
+      <form className="vp-intake" onSubmit={run}>
         <div className="vp-inputs">
-          <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={setPile} />
-          <Drop title="What you are building (optional)" hint="A photo of the finished thing" file={target} onFile={setTarget} />
+          <div className="vp-uploads">
+            <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={setPile} />
+            <Drop title="Reference build" hint="Optional photo of what you’re building" file={target} onFile={setTarget} />
+          </div>
+          <div className="vp-constraints">
+            <div className="vp-constraints-heading">
+              <label htmlFor="vp-project-prompt">What would you like to build?</label>
+              <span>Optional</span>
+            </div>
+            <textarea id="vp-project-prompt" rows={4} maxLength={1000} value={constraints}
+                      aria-describedby="vp-project-hint"
+                      placeholder="A small desk organizer I can make in 15 minutes, with no cutting."
+                      onChange={(e) => setConstraints(e.target.value)} />
+            <p id="vp-project-hint">Describe a goal, a style, or a constraint for your build ideas.</p>
+          </div>
         </div>
-        <label className="vp-build vp-domain">
-          What are you working with?
-          <select value={domain} onChange={(e) => setDomain(e.target.value)}>
-            {DOMAINS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
-          </select>
-        </label>
-        <div className="vp-actions">
-          <button className="vp-go" type="submit" disabled={!pile || loading}>{loading ? "Looking…" : "Check my parts"}</button>
+        <div className="vp-intake-footer">
           <label className="vp-build">
-            Or compare with a saved build
+            Build type
+            <select value={domain} onChange={(e) => setDomain(e.target.value)}>
+              {DOMAINS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+            </select>
+          </label>
+          <label className="vp-build">
+            Compare with a saved build
             <select value={buildId} onChange={(e) => setBuildId(e.target.value)} disabled={!!target || builds.length === 0}>
               <option value="">None</option>
               {builds.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.parts} parts)</option>)}
             </select>
           </label>
+          <button className="vp-go" type="submit" disabled={!pile || loading}>{loading ? "Looking…" : "Check my parts"}</button>
         </div>
       </form>
 
@@ -244,7 +258,7 @@ export default function VisionPanel() {
                   <p className="vp-total">{totalParts} parts in {result.items.length} kinds. The bar shows how sure the model is.</p>
                 </section>
 
-                <Options items={result.items} domain={result.domain || domain} onChoose={setChosen} />
+                <Options items={result.items} domain={result.domain || domain} constraints={constraints.trim()} onChoose={setChosen} />
 
                 {cmp && (
                   <section>

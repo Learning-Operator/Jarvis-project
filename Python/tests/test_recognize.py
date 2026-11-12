@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from jarvis_vision import BuildSpec
-from jarvis_vision.gemini import GeminiError, GeminiRecognizer, build_prompt, build_request, extract_text
+from jarvis_vision.gemini import GeminiError, GeminiRecognizer, GeminiTimeout, build_prompt, build_request, extract_text
 from jarvis_vision.inventory import compare, need_from_build
 from jarvis_vision.perception import InventoryItem, Recognition, normalize_name, parse_recognition, to_inventory
 from jarvis_vision.recognize import main as cli_main, recognize_files, vocabulary_of
@@ -231,6 +231,24 @@ class GeminiTests(unittest.TestCase):
                              sleep=lambda s: None, retries=1).recognize(b"x")
         self.assertIn("overloaded", str(cm.exception))
         self.assertIn("backup model backup also failed: retired", str(cm.exception))
+
+    def test_interactive_scan_switches_to_backup_without_waiting(self):
+        attempts, pauses = [], []
+
+        def transport(url, headers, body):
+            attempts.append((url, body["generationConfig"]))
+            if "gemini-3.6-flash" in url:
+                raise GeminiTimeout("timed out")
+            return {"candidates": [{"content": {"parts": [{"text": REPLY}]}}]}
+
+        model = GeminiRecognizer(api_key="k", model="gemini-3.6-flash", fallback_model="gemini-3.5-flash",
+                                 transport=transport, sleep=pauses.append, scan_timeout=20)
+        self.assertEqual(len(model.recognize(b"IMG").observations), 4)
+        self.assertEqual(len(attempts), 2)
+        self.assertTrue(model.stats["fallback_used"])
+        self.assertEqual(pauses, [])
+        for _, config in attempts:
+            self.assertEqual(config["thinkingConfig"], {"thinkingLevel": "LOW"})
 
     def test_prompt_without_vocabulary(self):
         self.assertNotIn("exact kind names", build_prompt())
