@@ -90,6 +90,53 @@ def _text_of(result: Any) -> str:
     return "".join(seg.text for seg in segments).strip()
 
 
+def decode_recording(source: Any) -> Any:
+    """A recording (file path or open binary file: wav, webm, mp3...) as float32 samples at 16 kHz mono.
+
+    Done here with PyAV (installed with faster-whisper) rather than by Faster-Whisper itself, whose
+    own file loader passes an argument that recent PyAV versions reject.
+    """
+    try:
+        import av
+    except Exception as exc:
+        raise RuntimeError(f"PyAV (installed with faster-whisper) is required to read recordings: {exc}") from exc
+    chunks = []
+    try:
+        with av.open(source, mode="r") as container:
+            stream = next((s for s in container.streams if s.type == "audio"), None)
+            if stream is None:
+                raise ValueError("the recording has no audio track")
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=SAMPLERATE)
+            for frame in container.decode(stream):
+                chunks += [out.to_ndarray().reshape(-1) for out in resampler.resample(frame)]
+            try:
+                chunks += [out.to_ndarray().reshape(-1) for out in resampler.resample(None)]  # what is buffered
+            except Exception:
+                pass
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"could not read the recording: {exc}") from exc
+    if not chunks:
+        return np.zeros(0, dtype=np.float32)
+    return np.concatenate(chunks).astype(np.float32) / 32768.0
+
+
+def transcribe_audio(source: Any) -> str:
+    """Transcribe one recording: a file path, an open binary file (wav, webm, mp3...) or float32
+    samples at 16 kHz. Returns "" if there is no speech in it. Raises RuntimeError if the
+    Whisper model is not available or the recording cannot be read."""
+    audio = source if np is not None and isinstance(source, np.ndarray) else decode_recording(source)
+    if audio.size == 0:
+        return ""
+    try:
+        return _text_of(_WHISPER_MODEL.transcribe(audio))
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"could not transcribe the recording: {exc}") from exc
+
+
 class AudioNarration:
     """Background recorder that transcribes blocks of speech.
 

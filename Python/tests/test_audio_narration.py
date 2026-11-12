@@ -126,6 +126,34 @@ class AudioNarrationTest(unittest.TestCase):
         blocks = self.feed(narr, speech(9))
         self.assertEqual([len(b) for b in blocks], [4 * CHUNK, 4 * CHUNK])
 
+    def test_a_recording_file_is_decoded_and_transcribed(self):
+        import wave
+        try:
+            import av  # noqa: F401
+        except ImportError:
+            self.skipTest("PyAV not installed")
+        path = self.path.with_suffix(".wav")
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(8000)                       # not 16 kHz mono: must be converted
+            w.writeframes(np.repeat(speech()[0][:4000], 2).tobytes())
+        heard = []
+
+        def fake(audio):
+            heard.append(audio)
+            return "hello there"
+
+        with patch.object(_WHISPER_MODEL, "transcribe", fake):
+            with open(path, "rb") as f:
+                self.assertEqual(audio_narration.transcribe_audio(f), "hello there")
+            self.assertEqual(audio_narration.transcribe_audio(np.zeros(0, np.float32)), "")   # nothing recorded
+        self.assertEqual(heard[0].dtype, np.float32)
+        self.assertAlmostEqual(len(heard[0]) / 16000, 0.5, delta=0.05)
+        self.assertEqual(len(heard), 1)
+        with self.assertRaises(RuntimeError):
+            audio_narration.transcribe_audio(io.BytesIO(b"not audio"))
+
     def test_start_without_sounddevice_is_a_clear_error_and_leaves_it_inactive(self):
         narr = AudioNarration(output_path=None)
         with patch.dict(sys.modules, {"sounddevice": None}):

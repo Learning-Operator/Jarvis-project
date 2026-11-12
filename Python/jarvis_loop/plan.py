@@ -228,6 +228,12 @@ class PlanPipeline:
         self._last_check: Optional[float] = None
         self._last_status: Optional[Status] = None
         self._last_problem: Optional[str] = None
+        self._forced = False
+        self.checks = 0                 # how many times the judge has been asked
+
+    def request_check(self) -> None:
+        """Judge the next frame whatever the gate and the interval say (the user asked JARVIS to look)."""
+        self._forced = True
 
     def process(self, frame: Any, timestamp: float) -> Optional[StepJudgement]:
         """Judge the frame if it is time to. Returns a judgement only when there is news:
@@ -239,12 +245,15 @@ class PlanPipeline:
                 self._wanted = True
             elif self.gate.last_motion > self.gate.motion_threshold:
                 self._wanted = False    # things are moving again: wait for the next settle
-        if not self._wanted:
-            return None
-        if self._last_check is not None and timestamp - self._last_check < self.min_interval:
-            return None
+        if not self._forced:
+            if not self._wanted:
+                return None
+            if self._last_check is not None and timestamp - self._last_check < self.min_interval:
+                return None
+        self._forced = False
         self._wanted = self.gate is None
         self._last_check = timestamp
+        self.checks += 1
         return self._publish(self._to_result(self.judge.judge(frame, self.plan, self.step), timestamp))
 
     def confirm(self, timestamp: float) -> Optional[StepJudgement]:
@@ -253,7 +262,7 @@ class PlanPipeline:
             return None
         return self._publish(StepJudgement(
             build_id=self.build.build_id, step=self.step, status=Status.CORRECT, confidence=1.0,
-            timestamp=timestamp, domain=PLAN_DOMAIN, seen="confirmed by the user", method="confirmed by the user"))
+            timestamp=timestamp, domain=PLAN_DOMAIN, seen="You said this step is done.", method="confirmed by the user"))
 
     def _to_result(self, verdict: Dict[str, Any], timestamp: float) -> StepJudgement:
         state, confidence = verdict.get("state"), float(verdict.get("confidence") or 0.0)

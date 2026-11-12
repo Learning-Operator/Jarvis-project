@@ -2,6 +2,15 @@
 an AI assistant that observes a user's workspace, provides step-by-step guidance for hands-on tasks, and monitors progress to correct mistakes in real time. Starting with LEGO assembly, JARVIS aims to support a wide range of physical tasks through computer vision and multi-agent AI.
 
 
+## Run the whole assistant
+
+Type a task, get a plan, and have Jarvis follow it through your camera, speak the steps, point out
+mistakes and answer questions. Setup is the same as the vision demo below (steps 1, 2 and 4); then
+on the page press **Start live guidance** under a plan. Details and the terminal version:
+[docs/loop/README.md](docs/loop/README.md). What each part does: instruction generation
+([docs/instructions](docs/instructions/README.md)), vision (below), the live loop
+([docs/loop](docs/loop/README.md)).
+
 ## Try the vision demo
 
 Take a photo of your LEGO parts, and Jarvis lists what you have, compares it with what a build needs, offers builds you can make, and walks you through one step by step.

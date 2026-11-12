@@ -3,6 +3,24 @@
 A record of the bugs found while integrating the system, and what was done about each.
 Newest first.
 
+## The loop on the web page (branch `loop-live-ui`)
+
+The page showed each module's own output (recognised parts, the generated plan) but nothing from
+the main model or the loop, and nothing was spoken.
+
+| Gap | What was added |
+|---|---|
+| No server route for the loop. | `jarvis_loop/api.py`, registered in `server.py`: start a session for a plan, send camera frames, send typed or recorded speech, confirm a step. Every answer carries the loop's events. |
+| No screen for the main model's output. | `frontend/src/LivePanel.jsx` under the task planner: camera view, the current step and progress, a transcript of what Jarvis and the user said, and a badge with the vision model's last verdict and what it saw. |
+| No spoken output. | The page reads steps, advice, safety notes and warnings aloud (can be switched off). |
+| Speech only worked in the terminal. | "Talk instead" records in the browser; the server transcribes it with the same Whisper model. |
+| Faster-Whisper could not read a recording file with current PyAV (`metadata_errors` error; the reason for the old monkey-patches). | `audio_narration.decode_recording` decodes with PyAV directly; no patching. Checked with a WebM/Opus recording like a browser makes. |
+| A step could only be judged when the table settled. | "Look now" (`PlanPipeline.request_check`) judges the next frame at once. |
+
+Tried in a real browser against the real server with stand-in models and a stand-in camera: plan
+loaded, session started, frames drove steps 1 to 3 including a mistake and its fix, a typed and a
+recorded question were answered, steps were confirmed by hand, and the task finished. No console errors.
+
 ## Generated plans in the loop (branch `loop-task-plans`)
 
 The instruction generator (`jarvis_instructions`) produces a `TaskInstructions` plan in plain

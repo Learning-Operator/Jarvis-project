@@ -15,6 +15,28 @@ The loop follows two kinds of task:
 | Exact build (`examples/builds/`) | a build spec with every part and position | measuring: detector + verifier |
 | Plain-language plan (`examples/instructions/`) | `jarvis_instructions`, from what the user typed | the vision model judging a photo against the step's `expected_result` |
 
+## On the web page
+
+The whole assistant in the browser, using the browser's camera and microphone:
+
+```bash
+cd Python && python server.py        # needs GEMINI_API_KEY in .env (see the main README)
+cd frontend && npm install && npm run dev      # then open http://localhost:5173
+```
+
+1. Under **What do you want to do?** type a task and press **Plan it** (needs the instruction model's
+   server), or load a saved example (needs nothing).
+2. Under the plan, press **Start live guidance** and allow the camera.
+3. Work. Jarvis reads each step aloud, looks when your hands are away and the table is still, and
+   says what to fix. The badge under the camera shows its last verdict and what it saw.
+4. Type a question, or press **Talk instead**, speak, and press **Stop and send** (transcribed on the
+   server with Whisper). **Look now** makes Jarvis check at once. **This step is done** moves on when
+   the camera cannot see the result.
+
+The page talks to `jarvis_loop/api.py` (`/api/loop/...`, documented at the top of that file): it
+creates a session for the plan, sends about one camera frame a second, and shows the events that
+come back. If the status line says live guidance is off, the server has no `GEMINI_API_KEY`.
+
 ## Try it (no camera, mic or model needed)
 
 From `Python/`:
@@ -137,7 +159,9 @@ reports only state changes, so the model is called a few times per step, not per
 
 - The advisor is called on the loop's thread, so frames wait while the model answers. The Gemini
   call is capped at 15 s with one retry, then the rules answer.
-- Output is text only: JARVIS does not speak aloud yet.
+- Spoken output is on the web page only (the browser's voice); the terminal prints text.
+- The web page follows plans only. Exact LEGO builds with marker calibration run from the terminal.
+- Web sessions live in the server's memory: one server process, lost on restart.
 - `--gemini` and `--mic` have been tested with a fake model and synthesized speech, not yet with a
   real API key or a real microphone.
 - `MonitorPipeline` drops uncertain frames, so "I can't see the build" is never reported.
@@ -149,4 +173,4 @@ reports only state changes, so the model is called a few times per step, not per
   brightness, so a change with no hand in view (a brick sliding, a color-only change) may not
   re-trigger a check. Placing a brick by hand does trigger it.
 
-Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans (this) · 4 UI. What was fixed along the way: [FIXES.md](FIXES.md).
+Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 web page (this). What was fixed along the way: [FIXES.md](FIXES.md).

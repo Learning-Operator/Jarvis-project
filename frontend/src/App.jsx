@@ -1,12 +1,14 @@
 import { useState } from "react";
 import VisionPanel from "./VisionPanel.jsx";
 import TaskPlanner from "./TaskPlanner.jsx";
+import LivePanel from "./LivePanel.jsx";
 
 export default function App() {
   const [setId, setSetId] = useState("");
   const [pdfs, setPdfs] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [plan, setPlan] = useState(null);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -34,7 +36,10 @@ export default function App() {
 
   return (
     <div>
-      <TaskPlanner />
+      <TaskPlanner onPlan={setPlan} />
+      {plan && !plan.needs_clarification && (
+        <LivePanel key={`${plan.title}|${plan.meta?.generated_at || ""}`} plan={plan} />
+      )}
       <VisionPanel />
       <div className="vp-shell" style={{ paddingTop: 0 }}>
         <details className="vp-instructions">
