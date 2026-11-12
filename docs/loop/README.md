@@ -8,6 +8,13 @@ mic → transcript ────────────────────�
 timer ─────────────────────────────(no progress)────────┘
 ```
 
+The loop follows two kinds of task:
+
+| Task | Comes from | Checked by |
+|---|---|---|
+| Exact build (`examples/builds/`) | a build spec with every part and position | measuring: detector + verifier |
+| Plain-language plan (`examples/instructions/`) | `jarvis_instructions`, from what the user typed | the vision model judging a photo against the step's `expected_result` |
+
 ## Try it (no camera, mic or model needed)
 
 From `Python/`:
@@ -16,6 +23,7 @@ From `Python/`:
 python -m jarvis_loop.demo                                   # tiny_tower
 python -m jarvis_loop.demo examples/builds/led_circuit.json  # non-LEGO
 python -m jarvis_loop.demo --verbose --log loop.jsonl        # + vision status, + timing log
+python -m jarvis_loop.demo --plan examples/instructions/paper_airplane.json   # a plain-language plan
 python -m unittest tests.test_loop
 ```
 
@@ -58,6 +66,27 @@ python -m jarvis_loop.live examples/builds/flat_demo.json --calibration cal.json
   once you pause for `--pause` seconds (default 1.5). The first run downloads the model (about 75 MB).
   Typing still works. In a noisy room raise `--silence-threshold` (default 20).
 
+### Follow a generated plan (typed task to finished task)
+
+```bash
+python -m jarvis_instructions "help me replace a bike inner tube" > plan.json   # the instruction model
+python -m jarvis_loop.live --plan plan.json --gemini --mic                       # the loop follows it
+python -m jarvis_loop.live --task "help me replace a bike inner tube" --gemini   # both in one go
+```
+
+- No calibration or markers: point the camera at the workspace.
+- Each time the table settles after something moved, one photo goes to the vision model with the
+  current step and its `expected_result`. It answers done / mistake / in progress / unclear.
+  Done moves to the next step; a mistake is explained with a fix; the other two say nothing.
+- This always needs `GEMINI_API_KEY`, with or without `--gemini` (which only chooses who words
+  the advice). `--task` also needs the instruction model's server running
+  (see `docs/instructions/README.md`); a vague request stops with the model's questions.
+- It is the model's judgement of one photo, not a measurement, and some steps cannot be seen
+  ("switch the power on"). Type `n` to say a step is done and move on.
+- Looks are at least `--check-every` seconds apart (default 4) to stay inside API limits; the
+  free tier allows only about 20 requests a day per model.
+- Before step 1 JARVIS reads out the goal, the materials, the safety notes and the assumptions.
+
 ### First real run: checklist
 
 - [ ] `c`, then open the `_topdown.jpg`: is the grid square and straight, studs on cell centres?
@@ -92,6 +121,8 @@ reports only state changes, so the model is called a few times per step, not per
 ## Plugging things in
 
 - **Detector:** anything with `detect(frame, timestamp) -> SceneState`, wrapped in `MonitorPipeline`.
+- **Plan judge:** anything with `judge(frame, plan, step) -> {"state", "confidence", "seen",
+  "problem", "fix"}`, wrapped in `plan.PlanPipeline`. `plan.GeminiStepJudge` is the real one.
 - **Gate:** optional `update(frame) -> bool`, e.g. `preprocess.FrameGate`.
 - **Advisor (main model):** `name` + `advise(AdviceRequest) -> str`. The request has the build,
   step, latest result, what the user said and recent history. If it raises or returns nothing,
@@ -110,9 +141,12 @@ reports only state changes, so the model is called a few times per step, not per
 - `--gemini` and `--mic` have been tested with a fake model and synthesized speech, not yet with a
   real API key or a real microphone.
 - `MonitorPipeline` drops uncertain frames, so "I can't see the build" is never reported.
-- LEGO-style builds only: `verify` needs exact items, which plain-language instructions lack.
+- Plan steps are judged from a single photo with no smoothing over frames, so a wrong "done" is
+  possible; `n` and the confidence threshold (0.6) are the safeguards.
+- The plan path has been tested with a fake vision model and a stand-in instruction server, not
+  yet with real Gemini, real Ollama or a real camera.
 - `FrameGate` measures motion in grayscale. A red brick on a green plate has almost the same
   brightness, so a change with no hand in view (a brick sliding, a color-only change) may not
   re-trigger a check. Placing a brick by hand does trigger it.
 
-Phases: 1 engine · 2 real camera · 3 Gemini and voice (this) · 4 UI. What was fixed along the way: [FIXES.md](FIXES.md).
+Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans (this) · 4 UI. What was fixed along the way: [FIXES.md](FIXES.md).

@@ -3,6 +3,26 @@
 A record of the bugs found while integrating the system, and what was done about each.
 Newest first.
 
+## Generated plans in the loop (branch `loop-task-plans`)
+
+The instruction generator (`jarvis_instructions`) produces a `TaskInstructions` plan in plain
+language. The loop could only follow exact build specs, so nothing the user typed could reach it.
+
+| Gap | What was added |
+|---|---|
+| The loop only understood `BuildSpec`. | `jarvis_loop/plan.py`: `PlanPipeline` takes a `TaskInstructions` and stands where `MonitorPipeline` stands, so the engine, advisors and outputs are unchanged. |
+| Nothing compared a step's `expected_result` with the camera. | `GeminiStepJudge` sends one photo and the step to the vision model, which answers done / mistake / in progress / unclear with a confidence, what it sees, the problem and a fix. |
+| A model call per frame would be slow and exhaust the API quota. | One look each time the table settles, never closer than `--check-every` seconds. |
+| A model can be wrong, and some steps are invisible to a camera. | Low-confidence answers are ignored; the user can type `n` to confirm a step. |
+| Safety notes, materials and assumptions in the plan never reached the user. | Read out before step 1 (`intro`). |
+| The main model was only told the instruction. | For plan steps it is also told what the camera should see, the common mistakes, and the judge's problem and fix. |
+| No way to run it. | `live --plan FILE`, `live --task "..."` (asks the instruction model first), `demo --plan FILE`. |
+
+Checked against the open instruction-generation branch (`box1-2-finish`) by merging it locally:
+the two merge without conflicts, the combined test suite has no new failures, the saved-examples
+endpoint feeds the loop, and a typed task went through its Ollama backend (a stand-in server),
+into a plan, and through the loop to "Task complete".
+
 ## Phase 3: main model and microphone (branch `loop-gemini-voice`)
 
 ### `jarvis_vision/llm_guidance.py` (main-model feedback)
