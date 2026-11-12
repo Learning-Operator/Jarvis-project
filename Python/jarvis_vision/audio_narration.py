@@ -1,324 +1,318 @@
 # Python/jarvis_vision/audio_narration.py
 """
-Audio narration capture and Whisper‑Tiny transcription.
+Audio narration capture and Whisper-Tiny transcription.
 
-This module runs in the background and listens to the system microphone as long
-as the ``AudioNarration`` instance is *active*. When the microphone detects a
-sequence of contiguous silence longer than ``pause_duration`` seconds, the
-accumulated speech is transcribed using ``whisper.load_model("tiny")``.  The
-text is then written to a JSON‑lines file that other parts of the system can
-consume, and an optional callback (e.g. the LLM feedback module) can be
-invoked immediately after each successful transcription.
+``AudioNarration`` listens to the system microphone in the background while it is
+*active*. Speech followed by ``pause_duration`` seconds of silence is transcribed
+with Faster-Whisper (tiny). The text is appended to a JSON-lines file that other
+parts of the system can read, and an optional callback (e.g. the live loop or the
+LLM feedback module) is called with each transcription.
 
 Typical usage
 -------------
 
 >>> from jarvis_vision.audio_narration import AudioNarration
 >>> narr = AudioNarration(output_path="Python/jarvis_vision/narration.jsonl")
->>> narr.start()     # Begins listening in a background thread
-...                     # User narrates something and stops talking
->>> # ``narration.jsonl`` now contains a new JSON line with the transcribed
-... # text. You can read it with ``json.loads``.
->>> narr.stop()      # Stops the background thread
+>>> narr.set_callback(print)
+>>> narr.start()     # begins listening in a background thread
+...                  # the user says something and stops talking
+>>> narr.stop()      # stops listening
+
+Only what follows actual speech is transcribed: silence on its own is never sent to
+Whisper (it answers silence with made-up words such as "You"), and a failed
+transcription produces nothing rather than placeholder text.
 
 Dependencies
 ------------
 
-* ``sounddevice`` – for real‑time audio capture. Install with ``pip install sounddevice``.
-* ``soundfile`` – to write temporary WAV files for Whisper.
-* ``numpy`` – used for RMS calculation.
-* ``openai-whisper`` – the Whisper tiny model.
+* ``numpy``
+* ``sounddevice`` - microphone capture (only needed by ``start``)
+* ``faster-whisper`` - the Whisper tiny model (loaded on first use, not on import)
 
-The optional GIL‑loose thread uses ``daemon=True``, so the process will exit
-when the main program finishes.
+Importing this module needs numpy only, so the rest of the system and the tests
+work on machines without a microphone or the model.
 """
 
 from __future__ import annotations
 
 import json
-import os
+import math
+import queue
 import sys
 import threading
-import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
-from datetime import datetime
-from typing import Callable, Optional
+from typing import Any, Callable, List, Optional
 
 try:
     import numpy as np
 except Exception:  # pragma: no cover
     np = None
 
-import av
-
-# Patch av.open to ignore unsupported 'metadata_errors' keyword
-try:
-    original_av_open = av.open
-
-    def safe_av_open(*args, **kwargs):
-        kwargs.pop("metadata_errors", None)
-        return original_av_open(*args, **kwargs)
-
-    av.open = safe_av_open
-except Exception:
-    pass
+SAMPLERATE = 16000  # Whisper expects 16 kHz mono
 
 
-import wave
+class _LazyWhisper:
+    """Faster-Whisper, loaded once per process and only when first needed."""
 
-# Monkey‑patch soundfile to ignore 'metadata_errors' keyword passed by some Whisper forks
-# This fixes a compatibility issue where the underlying library calls open() with
-# an unsupported keyword on recent Python versions.
-try:
-    import soundfile as sf
-    original_sf_open = sf.open
+    def __init__(self, size: str = "tiny", language: Optional[str] = "en") -> None:
+        self.size = size
+        self.language = language
+        self._model: Any = None
+        self._lock = threading.Lock()
 
-    def safe_sf_open(file, *args, **kwargs):
-        # Remove incompatible keyword if present
-        kwargs.pop("metadata_errors", None)
-        return original_sf_open(file, *args, **kwargs)
+    def load(self) -> Any:
+        with self._lock:
+            if self._model is None:
+                try:
+                    from faster_whisper import WhisperModel
+                except Exception as exc:
+                    raise RuntimeError(f"faster-whisper is required for transcription: {exc}") from exc
+                self._model = WhisperModel(self.size, device="cpu", compute_type="int8")
+            return self._model
 
-    sf.open = safe_sf_open
-
-    # Patch SoundFile constructor to strip metadata_errors keyword if present
-    class SafeSoundFile(sf.SoundFile):
-        def __init__(self, *args, **kwargs):
-            kwargs.pop("metadata_errors", None)
-            super().__init__(*args, **kwargs)
-    sf.SoundFile = SafeSoundFile
-except Exception:
-    # soundfile may not be available; this is acceptable as the fallback will still
-    # attempt to use the bundled audio loader.
-    pass
-
-# Whisper is heavy – load the tiny model once per process
+    def transcribe(self, audio: Any) -> Any:
+        """``audio``: float32 samples at 16 kHz (or a file path). Returns (segments, info)."""
+        return self.load().transcribe(audio, language=self.language, vad_filter=True,
+                                      condition_on_previous_text=False)
 
 
-# Whisper is heavy – load the tiny model once per process
-try:
-    from faster_whisper import WhisperModel
-    _WHISPER_MODEL = WhisperModel("tiny", device="cpu")
-except Exception as exc:  # pragma: no cover – if dependencies missing, skip audio
-    _WHISPER_MODEL = None
-    print(f"warning: could not load Faster-Whisper Tiny model – audio narration may be disabled: {exc}", file=sys.stderr)
-
-if _WHISPER_MODEL is None:
-    class _DummyWhisper:
-        def transcribe(self, path, verbose=False):  # pragma: no cover
-            return {"text": "[mock transcription]"}
-    _WHISPER_MODEL = _DummyWhisper()
-    print("Using dummy Whisper model for testing.", file=sys.stderr)
+_WHISPER_MODEL = _LazyWhisper()
 
 
-# ---------------------------------------------------------------------------
-# Helper functions
-# ---------------------------------------------------------------------------
+def _text_of(result: Any) -> str:
+    """Text from a transcription result: Faster-Whisper's (segments, info), a dict, or a string."""
+    if isinstance(result, str):
+        return result.strip()
+    if isinstance(result, dict):
+        return str(result.get("text", "")).strip()
+    segments, _info = result
+    return "".join(seg.text for seg in segments).strip()
 
-# _write_wav function removed – we now use the built‑in wave module for file writing.
 
-# ---------------------------------------------------------------------------
-# Main class
-# ---------------------------------------------------------------------------
 class AudioNarration:
-    """Background recorder that transcribes speech blocks.
+    """Background recorder that transcribes blocks of speech.
 
     Parameters
     ----------
     output_path:
-        Absolute or relative path to the JSON‑lines file that will contain the
-        transcriptions. Each line is a JSON object:
-
-        ``{"timestamp": <ISO‑8601>, "text": <transcript>}``
+        JSON-lines file the transcriptions are appended to, one object per line:
+        ``{"timestamp": <ISO-8601>, "text": <transcript>}``. ``None`` writes no file.
 
     pause_duration:
-        Seconds of consecutive silence that will trigger a transcription. The
-        default of 2 seconds is suitable for natural pauses in a user’s
-        speech.
+        Seconds of silence after speech that end a block and trigger transcription.
 
     chunk_duration:
-        Seconds of audio read from the microphone per ``sd.InputStream.read()``.
-        Shorter chunks give finer‑grained pause detection but increase CPU
-        load.
+        Seconds of audio read from the microphone at a time. Shorter chunks give
+        finer pause detection but more CPU load.
 
     silence_threshold:
-        An RMS value (in the raw *int16* range) below which we consider a
-        chunk silent. The default of 20 works well on a typical mic on a
-        quiet room.
+        RMS (in the raw int16 range) below which a chunk counts as silent. The
+        default of 20 suits a typical microphone in a quiet room; raise it in a
+        noisy one.
+
+    max_duration:
+        A block is transcribed after this many seconds even without a pause, so
+        constant background noise cannot grow the buffer forever.
     """
 
     def __init__(
         self,
-        output_path: str | Path = "Python/jarvis_vision/narration.jsonl",
+        output_path: str | Path | None = "Python/jarvis_vision/narration.jsonl",
         pause_duration: float = 2.0,
         chunk_duration: float = 0.5,
         silence_threshold: float = 20.0,
+        max_duration: float = 30.0,
     ) -> None:
-        self.output_path = Path(output_path)
+        if chunk_duration <= 0 or pause_duration <= 0:
+            raise ValueError("chunk_duration and pause_duration must be positive")
+        self.output_path = Path(output_path) if output_path else None
         self.pause_duration = pause_duration
         self.chunk_duration = chunk_duration
         self.silence_threshold = silence_threshold
+        self.max_duration = max_duration
+        self.error: Optional[Exception] = None  # why listening stopped by itself, if it did
 
         self._active = False
-        self._thread: Optional[threading.Thread] = None
+        self._threads: List[threading.Thread] = []
         self._stop_event = threading.Event()
         self._callback: Optional[Callable[[str], None]] = None
+        self._blocks: "queue.Queue[Any]" = queue.Queue()
+        self._reset()
 
     # ---------------------------------------------------------------------
     # Activation helpers
     # ---------------------------------------------------------------------
+    @property
+    def active(self) -> bool:
+        return self._active
+
     def start(self) -> None:
-        """Activate and start listening in the background."""
+        """Start listening in the background. Raises RuntimeError if the microphone
+        library or the Whisper model is not available."""
         if self._active:
             return
-        if _WHISPER_MODEL is None:
-            raise RuntimeError(
-                "Whisper Tiny model is not loaded – cannot start audio narration."
-            )
-
-        self._active = True
-        self._stop_event.clear()
-        # Lazy import of sounddevice to defer dependency until actually needed
+        if np is None:
+            raise RuntimeError("numpy is required for audio narration")
         try:
-            import sounddevice as sd
-        except Exception as exc:  # pragma: no cover
-            raise RuntimeError("sounddevice is required to start the audio stream") from exc
+            import sounddevice  # noqa: F401  (checked here so a missing library fails at start, not in the thread)
+        except Exception as exc:
+            raise RuntimeError(f"sounddevice is required to start the audio stream: {exc}") from exc
+        if hasattr(_WHISPER_MODEL, "load"):
+            _WHISPER_MODEL.load()
 
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
+        self.error = None
+        self._stop_event.clear()
+        self._reset()
+        self._active = True
+        self._threads = [threading.Thread(target=self._run, daemon=True),
+                         threading.Thread(target=self._transcribe_blocks, daemon=True)]
+        for thread in self._threads:
+            thread.start()
 
     def stop(self) -> None:
-        """Deactivate and stop listening."""
-        if not self._active:
+        """Stop listening. Speech already captured is still transcribed first."""
+        if not self._active and not self._threads:
             return
         self._stop_event.set()
-        if self._thread:
-            self._thread.join()
-        self._thread = None
+        for thread in self._threads:
+            thread.join()
+        self._threads = []
         self._active = False
 
     def set_callback(self, cb: Callable[[str], None]) -> None:
-        """Set a function that will receive each freshly transcribed text.
+        """Set a function that receives each freshly transcribed text (a plain string).
 
-        The callback receives only the plain text string.  This is useful
-        for immediately invoking the LLM feedback module once a block of
-        narration is captured.
+        It is called on a background thread; hand the text to a queue rather than
+        touching objects owned by another thread.
         """
         self._callback = cb
 
     # ---------------------------------------------------------------------
     # Core loop
     # ---------------------------------------------------------------------
+    def _reset(self) -> None:
+        self._buffer: List[Any] = []
+        self._lead_in: Any = None   # the last silent chunk before speech, so the first word is not clipped
+        self._silent_chunks = 0
+        self._heard_speech = False
+
+    def _feed(self, chunk: Any) -> Any:
+        """Add one microphone chunk (int16 samples). Returns a finished block of speech
+        (one int16 array) when a pause or ``max_duration`` ends it, otherwise ``None``."""
+        rms = float(np.sqrt(np.mean(chunk.astype(np.float32) ** 2))) if chunk.size else 0.0
+        if rms >= self.silence_threshold:
+            if not self._heard_speech and self._lead_in is not None:
+                self._buffer.append(self._lead_in)
+            self._heard_speech = True
+            self._silent_chunks = 0
+            self._buffer.append(chunk)
+        elif self._heard_speech:
+            self._silent_chunks += 1
+            self._buffer.append(chunk)
+        else:
+            self._lead_in = chunk
+            return None
+
+        pause_chunks = max(1, math.ceil(self.pause_duration / self.chunk_duration))
+        max_chunks = max(1, math.ceil(self.max_duration / self.chunk_duration))
+        if self._silent_chunks >= pause_chunks or len(self._buffer) >= max_chunks:
+            block = np.concatenate(self._buffer)
+            self._reset()
+            return block
+        return None
+
     def _run(self) -> None:
-        samplerate = 16000  # Whisper expects 16kHz
-        channels = 1
-        dtype = "int16"
-        # Keep an in‑memory buffer for the current speech block
-        buffer = []
-
-        silence_start: Optional[datetime] = None
-
-        # Lazy import of sounddevice to avoid hard dependency during module import
+        """Read the microphone and queue each finished block of speech for transcription."""
+        blocksize = int(self.chunk_duration * SAMPLERATE)
         try:
             import sounddevice as sd
-        except Exception as exc:  # pragma: no cover
-            raise RuntimeError("sounddevice is required for audio input") from exc
 
-        blocksize = int(self.chunk_duration * samplerate)
-        with sd.InputStream(
-            samplerate=samplerate,
-            channels=channels,
-            dtype=dtype,
-            blocksize=blocksize,
-        ) as stream:
-            while not self._stop_event.is_set():
-                data, overflowed = stream.read(blocksize)
-                if overflowed:
-                    continue
-                # Convert to NumPy for RMS calculation
-                arr = np.frombuffer(data.tobytes(), dtype=np.int16)
-                rms = np.sqrt(np.mean(arr.astype(np.float32) ** 2))
-                if rms < self.silence_threshold:
-                    if silence_start is None:
-                        silence_start = datetime.utcnow()
-                    else:
-                        if (
-                            datetime.utcnow() - silence_start
-                        ).total_seconds() >= self.pause_duration:
-                            # Transcribe accumulated buffer
-                            if buffer:
-                                self._process_buffer(buffer, samplerate)
-                                buffer = []
-                            silence_start = None
-                else:
-                    silence_start = None
-                buffer.append(arr)
+            with sd.InputStream(samplerate=SAMPLERATE, channels=1, dtype="int16", blocksize=blocksize) as stream:
+                while not self._stop_event.is_set():
+                    data, _overflowed = stream.read(blocksize)
+                    block = self._feed(np.asarray(data, dtype=np.int16).reshape(-1))
+                    if block is not None:
+                        self._blocks.put(block)
+            if self._heard_speech and self._buffer:  # stopped mid-sentence: keep what was said
+                self._blocks.put(np.concatenate(self._buffer))
+        except Exception as exc:
+            self.error = exc
+            self._active = False
+            print(f"warning: audio narration stopped: {exc}", file=sys.stderr)
+        finally:
+            self._blocks.put(None)  # tells the transcriber there is nothing more to come
+
+    def _transcribe_blocks(self) -> None:
+        """Transcribe queued blocks on their own thread, so the microphone keeps being read meanwhile."""
+        while True:
+            block = self._blocks.get()
+            if block is None:
+                return
+            self._process_buffer([block], SAMPLERATE)
 
     # ---------------------------------------------------------------------
-    def _process_buffer(self, buffer: list[np.ndarray], samplerate: int) -> None:
-        """Transcribe the audio block and write to JSON‑lines.
+    def _process_buffer(self, buffer: list, samplerate: int) -> None:
+        """Transcribe one block of audio, write it to the JSON-lines file and call the callback.
 
         Parameters
         ----------
         buffer:
-            List of NumPy arrays representing the recorded audio.
+            List of int16 NumPy arrays holding the recorded audio.
         samplerate:
-            Sample rate of the recorded audio.
+            Sample rate of the recording; Whisper needs 16 kHz.
         """
-        wav_data = np.concatenate(buffer).astype(np.float32) / 32768.0
-        fd, temp_path = tempfile.mkstemp(suffix=".wav")
-        os.close(fd)
+        if samplerate != SAMPLERATE:
+            raise ValueError(f"audio must be {SAMPLERATE} Hz, got {samplerate}")
+        audio = np.concatenate(buffer).astype(np.float32) / 32768.0
         try:
-            with wave.open(temp_path, 'wb') as wav_file:
-                wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)  # 16-bit PCM
-                wav_file.setframerate(samplerate)
-                data_int16 = np.int16(wav_data * 32767)
-                wav_file.writeframes(data_int16.tobytes())
-            try:
-                result = _WHISPER_MODEL.transcribe(temp_path)
-                if isinstance(result, dict):
-                    text = result.get("text", "").strip()
-                else:
-                    segments, _ = result
-                    text = "".join(seg.text for seg in segments)
-            except Exception as exc:
-                print(f"warning: Whisper failed: {exc}", file=sys.stderr)
-                text = "[mock transcription]"
-        finally:
-            try:
-                os.remove(temp_path)
-            except OSError:
-                pass
-        if text:
+            text = _text_of(_WHISPER_MODEL.transcribe(audio))
+        except Exception as exc:
+            print(f"warning: Whisper failed: {exc}", file=sys.stderr)
+            return
+        if not text:
+            return
+        try:
             self._export_text(text)
-            if self._callback:
+        except OSError as exc:
+            print(f"warning: could not write the narration file: {exc}", file=sys.stderr)
+        if self._callback:
+            try:
                 self._callback(text)
+            except Exception as exc:  # a failing listener must not stop the microphone
+                print(f"warning: narration callback failed: {exc!r}", file=sys.stderr)
+
     def _export_text(self, text: str) -> None:
-        """Append the transcription to the JSON‑lines output file."""
+        """Append the transcription to the JSON-lines output file."""
+        if self.output_path is None:
+            return
         entry = {
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "text": text,
         }
         self.output_path.parent.mkdir(parents=True, exist_ok=True)
         with self.output_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
+
 # ---------------------------------------------------------------------------
-# Demo and self‑test
+# Demo and self-test
 # ---------------------------------------------------------------------------
-if __name__ == "__main__":  # pragma: no cover – manual test only
+if __name__ == "__main__":  # pragma: no cover - manual test only
+    import time
+
     narr = AudioNarration(output_path="Python/jarvis_vision/narration.jsonl")
-
-    def _print(text: str) -> None:
-        print("[Transcribed]", text)
-
-    narr.set_callback(_print)
-    print("Starting background narration. Speak into your mic…\nPress Ctrl+C to quit.")
-    narr.start()
+    narr.set_callback(lambda text: print("[Transcribed]", text))
+    print("Loading the model and starting the microphone...")
     try:
-        while True:
-            pass
+        narr.start()
+    except RuntimeError as exc:
+        raise SystemExit(f"Could not start: {exc}")
+    print("Speak into your mic. Press Ctrl+C to quit.")
+    try:
+        while narr.active:
+            time.sleep(0.2)
     except KeyboardInterrupt:
-        print("Stopping…")
-        narr.stop()
-        print("Done.")
+        print("Stopping...")
+    narr.stop()
+    print("Done.")

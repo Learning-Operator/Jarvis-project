@@ -3,11 +3,16 @@
     python -m jarvis_loop.live examples/builds/flat_demo.json --calibration cal.json
     python -m jarvis_loop.live examples/builds/flat_demo.json --studs-x 16 --studs-y 16 --save-calibration cal.json
     python -m jarvis_loop.live BUILD --calibration cal.json --video session.mp4     # replay a recording
+    python -m jarvis_loop.live BUILD --calibration cal.json --gemini --mic          # main model + microphone
+
+--gemini   advice comes from the main model (needs GEMINI_API_KEY, in the environment or a .env file);
+           without it, or whenever the model fails, the rule-based advice is used.
+--mic      what you say is transcribed (Whisper tiny) and sent to JARVIS; needs sounddevice and faster-whisper.
 
 Without --calibration, the four printed markers are looked for in the first frames
 (make the sheet with: python -m jarvis_vision.preprocess sheet sheet.png --studs-x 16 --studs-y 16).
 
-While it runs, type a line and press Enter to talk to JARVIS (stands in for the mic), or:
+While it runs, type a line and press Enter to talk to JARVIS (works with or without --mic), or:
     c   save the current frame and its top-down view to --snapshots (to check calibration)
     q   quit
 
@@ -50,8 +55,15 @@ def calibrate(frames: Iterable[Tuple[float, Any]], studs_x: int, studs_y: int,
 def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
              commands: "Optional[queue.Queue[str]]" = None,
              snapshot: Optional[Callable[[Any], str]] = None,
-             lost: Callable[[], bool] = lambda: False) -> LoopEngine:
-    """Feed frames and typed commands to the engine until the build is done, 'q', or the frames end."""
+             lost: Callable[[], bool] = lambda: False,
+             speech: "Optional[queue.Queue[str]]" = None) -> LoopEngine:
+    """Feed frames, typed commands and transcribed speech to the engine until the build is done,
+    'q' is typed, or the frames end.
+
+    ``speech`` holds what the microphone heard. It is never read as a command, so saying
+    "q" does not quit. Both queues are filled by other threads and emptied here, which
+    keeps every engine call on this thread.
+    """
     t, frame = 0.0, None
     engine.start(t)
     for t, frame in frames:
@@ -64,6 +76,8 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
                     print(f"saved {snapshot(frame)}")
             elif line:
                 engine.on_speech(line, t)
+        while speech is not None and not speech.empty():
+            engine.on_speech(speech.get_nowait(), t)
         engine.on_frame(frame, t)
         engine.tick(t)
         if engine.finished:
@@ -114,6 +128,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--snapshots", default="snapshots", help="folder for 'c' snapshots")
     ap.add_argument("--log", help="also write every event to this JSON-lines file")
     ap.add_argument("--verbose", action="store_true", help="also print vision status changes")
+    ap.add_argument("--gemini", action="store_true", help="get advice from the main model (needs GEMINI_API_KEY)")
+    ap.add_argument("--model", help="main model name (default: GEMINI_MODEL or gemini-3.8-flash)")
+    ap.add_argument("--mic", action="store_true", help="listen to the microphone and transcribe what you say")
+    ap.add_argument("--pause", type=float, default=1.5, help="seconds of silence that end a spoken sentence")
+    ap.add_argument("--silence-threshold", type=float, default=20.0,
+                    help="microphone loudness below this counts as silence; raise it in a noisy room")
     args = ap.parse_args(argv)
 
     try:
@@ -130,17 +150,53 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif not (args.studs_x and args.studs_y):
             print("Give --calibration, or --studs-x and --studs-y to calibrate from the markers.", file=sys.stderr)
             return 2
+        advisor = make_advisor(args.model) if args.gemini else None
         source = FrameSource(args.video if args.video else args.camera)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
         print(f"Could not start: {exc}", file=sys.stderr)
         return 2
+    mic = None
     try:
-        return _run(args, build, calibration, source)
+        speech: "queue.Queue[str]" = queue.Queue()
+        if args.mic:
+            print("Starting the microphone (the first run downloads the Whisper model)...")
+            try:
+                mic = start_microphone(speech, args.pause, args.silence_threshold)
+            except RuntimeError as exc:
+                print(f"Could not start the microphone: {exc}", file=sys.stderr)
+                return 2
+        return _run(args, build, calibration, source, advisor, speech)
     finally:
         source.close()  # also when calibration fails or the user quits
+        if mic is not None:
+            mic.stop()
 
 
-def _run(args: argparse.Namespace, build: BuildSpec, calibration: Any, source: Any) -> int:
+def make_advisor(model: Optional[str] = None) -> Any:
+    """The main model as an advisor. Reads a .env file if python-dotenv is installed.
+    Raises RuntimeError without an API key."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+    from .model import GeminiAdvisor
+
+    return GeminiAdvisor(model)
+
+
+def start_microphone(speech: "queue.Queue[str]", pause: float = 1.5, silence_threshold: float = 20.0) -> Any:
+    """Start transcribing the microphone into ``speech``. Raises RuntimeError if it cannot start."""
+    from jarvis_vision.audio_narration import AudioNarration
+
+    mic = AudioNarration(output_path=None, pause_duration=pause, silence_threshold=silence_threshold)
+    mic.set_callback(speech.put)
+    mic.start()
+    return mic
+
+
+def _run(args: argparse.Namespace, build: BuildSpec, calibration: Any, source: Any,
+         advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None) -> int:
     import cv2
 
     from jarvis_vision.detectors.color_grid import ColorGridDetector
@@ -167,7 +223,7 @@ def _run(args: argparse.Namespace, build: BuildSpec, calibration: Any, source: A
         detector = ColorGridDetector(calibration, args.background)
         # FrameGate passes one frame per settle, so the pipeline must not wait for repeats.
         pipeline = MonitorPipeline(detector, build, stable_frames=1)
-        engine = LoopEngine(pipeline, outputs=outputs, gate=FrameGate(still_frames=args.still_frames),
+        engine = LoopEngine(pipeline, advisor, outputs=outputs, gate=FrameGate(still_frames=args.still_frames),
                             idle_after=args.idle_after)
     except ValueError as exc:
         print(f"Could not start: {exc}", file=sys.stderr)
@@ -184,8 +240,10 @@ def _run(args: argparse.Namespace, build: BuildSpec, calibration: Any, source: A
         cv2.imwrite(str(shots / f"frame_{count[0]:03d}_topdown.jpg"), calibration.rectify(frame))
         return str(raw)
 
-    print(f"Build: {build.name}. Type to talk, 'c' for a snapshot, 'q' to quit.\n")
-    run_live(engine, frames, _stdin_lines(), snapshot, lost=lambda: source.lost)
+    talk = "Speak or type to talk" if args.mic else "Type to talk"
+    advice = f"advice from {advisor.name}" if advisor is not None else "rule-based advice"
+    print(f"Build: {build.name} ({advice}). {talk}, 'c' for a snapshot, 'q' to quit.\n")
+    run_live(engine, frames, _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech)
     return 0
 
 

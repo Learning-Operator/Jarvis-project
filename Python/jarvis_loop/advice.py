@@ -1,8 +1,8 @@
 """What the loop asks the main model, and the rule-based answer used when there is no model.
 
 An *advisor* is anything with a ``name`` and ``advise(request) -> str``. The main
-model (Gemini, via jarvis_vision.llm_guidance) gets an adapter later; until then,
-and whenever the model fails, ``fallback_advice`` answers from the verifier's
+model is ``model.GeminiAdvisor`` (Gemini, via jarvis_vision.llm_guidance); without
+it, and whenever it fails, ``fallback_advice`` answers from the verifier's
 result alone. The vision verdict is never decided here, only worded.
 """
 from __future__ import annotations

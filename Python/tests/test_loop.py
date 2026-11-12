@@ -227,6 +227,75 @@ class AdvisorTests(unittest.TestCase):
         self.assertEqual(status.timings_ms, {"vision": 250.0})
 
 
+class GeminiAdvisorTests(unittest.TestCase):
+    class Client:
+        model = "gemini-test"
+
+        def __init__(self, reply='{"feedback": "Swap it for the blue brick."}', error=None):
+            self.reply, self.error, self.prompts = reply, error, []
+
+        def complete(self, prompt, temperature=0.8):
+            self.prompts.append(prompt)
+            if self.error:
+                raise self.error
+            return self.reply
+
+    def harness(self, client):
+        from jarvis_loop.model import GeminiAdvisor
+        h = Harness(advisor=GeminiAdvisor(client=client))
+        h.engine.start(0.0)
+        return h
+
+    def test_mistake_is_worded_by_the_model_from_the_verifier_result(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.show(h.through(1))
+        advice = h.show(h.wrong(2))[1]
+        self.assertEqual((advice.text, advice.source), ("Swap it for the blue brick.", "gemini-test"))
+        prompt = client.prompts[-1]
+        self.assertIn("Task: " + h.build.name, prompt)
+        self.assertIn("Current step: 2 of 3", prompt)
+        self.assertIn(h.build.steps[1].instruction, prompt)
+        self.assertIn("expected blue, found green", prompt)
+        self.assertNotIn("The user just said", prompt)
+
+    def test_speech_is_sent_once_with_the_conversation_so_far(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.engine.on_speech("where does it go?", 1.0)
+        h.engine.on_speech("and then?", 2.0)
+        prompt = client.prompts[-1]
+        self.assertIn("nothing to report", prompt)                   # no vision result yet
+        self.assertIn("- User: where does it go?", prompt)
+        self.assertIn("- JARVIS: Swap it for the blue brick.", prompt)
+        self.assertEqual(prompt.count("and then?"), 1)
+
+    def test_idle_asks_for_a_hint(self):
+        client = self.Client()
+        h = self.harness(client)
+        h.engine.tick(100.0)
+        self.assertIn("no progress for a while", client.prompts[-1])
+
+    def test_model_failure_or_unusable_reply_falls_back_to_the_rules(self):
+        from jarvis_vision.gemini import GeminiError
+        for client in (self.Client(error=GeminiError("Gemini returned HTTP 503", 503)), self.Client(reply="{}")):
+            event = self.harness(client).engine.on_speech("help", 1.0)[1]
+            self.assertEqual(event.source, "fallback")
+            self.assertIn("Step 1", event.text)
+
+    def test_no_api_key_is_reported_when_the_advisor_is_made(self):
+        import os
+        from unittest import mock
+        from jarvis_loop.model import GeminiAdvisor
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch("jarvis_loop.live.make_advisor",
+                                                                    side_effect=lambda model=None: GeminiAdvisor(model)):
+            with self.assertRaises(RuntimeError):
+                GeminiAdvisor()
+            with redirect_stderr(io.StringIO()) as err, redirect_stdout(io.StringIO()):
+                self.assertEqual(demo_main(["--gemini"]), 2)
+        self.assertIn("GEMINI_API_KEY", err.getvalue())
+
+
 class GateAndOutputTests(unittest.TestCase):
     def test_gate_keeps_frames_from_the_detector(self):
         class Closed:

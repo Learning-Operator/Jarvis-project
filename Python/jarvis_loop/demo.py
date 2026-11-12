@@ -2,6 +2,7 @@
 
     python -m jarvis_loop.demo                                  # examples/builds/tiny_tower.json
     python -m jarvis_loop.demo path/to/build.json --log loop.jsonl --verbose
+    python -m jarvis_loop.demo --gemini                         # advice from the main model (needs GEMINI_API_KEY)
 
 The script builds every step correctly, except one step where it first makes a
 mistake, asks a question, puts a hand in the way, and then fixes it. The last
@@ -90,6 +91,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--log", help="also write every event to this JSON-lines file")
     ap.add_argument("--verbose", action="store_true", help="also print vision status changes")
     ap.add_argument("--idle-after", type=float, default=10.0, help="seconds without progress before a hint")
+    ap.add_argument("--gemini", action="store_true", help="get advice from the main model (needs GEMINI_API_KEY)")
+    ap.add_argument("--model", help="main model name (default: GEMINI_MODEL or gemini-3.8-flash)")
     args = ap.parse_args(argv)
     try:
         build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
@@ -101,6 +104,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
         print(f"Could not read the build file: {exc!r}", file=sys.stderr)
         return 2
+    if args.gemini:
+        from .live import make_advisor
+
+        try:
+            engine.advisor = make_advisor(args.model)
+        except RuntimeError as exc:
+            print(f"Could not start: {exc}", file=sys.stderr)
+            return 2
     print(f"Build: {build.name} ({len(build.steps)} steps), scripted run\n")
     run(build, script(build, mistake_step=min(2, len(build.steps)), idle_wait=args.idle_after + 1), engine)
     return 0

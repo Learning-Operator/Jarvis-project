@@ -241,6 +241,11 @@ class RunLiveTests(unittest.TestCase):
         run_live(self.engine, self.frames, self.commands("c"))
         self.assertNotIn("user", [e.kind for e in self.events])
 
+    def test_what_the_microphone_heard_is_speech_never_a_command(self):
+        speech = self.commands("is this right?", "q")
+        run_live(self.engine, self.frames, speech=speech)
+        self.assertEqual([e.text for e in self.events if e.kind == "user"], ["is this right?", "q"])
+
     def test_lost_camera_is_reported(self):
         run_live(self.engine, self.frames, lost=lambda: True)
         self.assertEqual(self.events[-1].kind, "warning")
@@ -302,6 +307,65 @@ class MainTests(unittest.TestCase):
                 self.assertEqual(live_main([str(ROOT / "examples/builds/flat_demo.json"),
                                             "--calibration", str(cal)]), 0)
         self.assertTrue(cap.released)
+
+    def run_main(self, *extra, speech=(), microphone_error=None, frames=5):
+        """live.main on a fake camera showing the empty plate; returns (exit code, stdout, stderr)."""
+        self.cap = FakeCapture([(True, photograph(render_board(parts(0))))] * frames)
+        self.mics = []
+
+        def fake_microphone(queue_, pause, threshold):
+            if microphone_error:
+                raise microphone_error
+            for line in speech:
+                queue_.put(line)
+            self.mics.append(mock.Mock())
+            return self.mics[-1]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cal = Path(tmp) / "cal.json"
+            cal.write_text(json.dumps(BoardCalibration(PHOTO_CORNERS, SX, SY, PPS).to_dict()))
+            with mock.patch("jarvis_loop.live._stdin_lines", return_value=queue.Queue()), \
+                    mock.patch("jarvis_loop.live.start_microphone", side_effect=fake_microphone), \
+                    mock.patch("jarvis_loop.camera.FrameSource",
+                               side_effect=lambda source: FrameSource(source, open_capture=lambda s: self.cap)), \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                code = live_main([str(ROOT / "examples/builds/flat_demo.json"), "--calibration", str(cal), *extra])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_mic_feeds_speech_to_jarvis_and_is_stopped_at_the_end(self):
+        code, out, _ = self.run_main("--mic", speech=["what do I do first?"])
+        self.assertEqual(code, 0)
+        self.assertIn("Speak or type to talk", out)
+        self.assertIn("YOU:    what do I do first?", out)
+        self.assertIn("Step 1: Lay the red 2x4 brick", out)
+        self.mics[0].stop.assert_called_once()
+
+    def test_gemini_advisor_answers_in_the_live_loop(self):
+        class Client:
+            model = "gemini-test"
+
+            def complete(self, prompt, temperature=0.8):
+                return json.dumps({"feedback": "Start with the red brick."})
+
+        from jarvis_loop.model import GeminiAdvisor
+        with mock.patch("jarvis_loop.live.make_advisor", return_value=GeminiAdvisor(client=Client())):
+            code, out, _ = self.run_main("--gemini", "--mic", speech=["what now?"])
+        self.assertEqual(code, 0)
+        self.assertIn("advice from gemini-test", out)
+        self.assertIn("Start with the red brick.   [speech, gemini-test]", out)
+
+    def test_gemini_without_a_key_does_not_start(self):
+        with mock.patch("jarvis_loop.live.make_advisor",
+                        side_effect=RuntimeError("GEMINI_API_KEY environment variable is not set.")):
+            code, _, err = self.run_main("--gemini")
+        self.assertEqual(code, 2)
+        self.assertIn("GEMINI_API_KEY", err)
+
+    def test_microphone_that_cannot_start_is_reported(self):
+        code, _, err = self.run_main("--mic", microphone_error=RuntimeError("no input device"))
+        self.assertEqual(code, 2)
+        self.assertIn("Could not start the microphone: no input device", err)
+        self.assertTrue(self.cap.released)
 
     def test_builds_the_camera_cannot_follow(self):
         def build(name):

@@ -3,7 +3,6 @@ flask-cors
 python-dotenv
 requests
 sounddevice
-soundfile
 faster-whisper
 numpy
 opencv-python-headless
