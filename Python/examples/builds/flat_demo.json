@@ -1,0 +1,29 @@
+{
+  "schema_version": "0.2.0",
+  "domain": "lego",
+  "build_id": "flat_demo",
+  "name": "Flat three-brick layout (for the camera demo; nothing stacked)",
+  "steps": [
+    {
+      "index": 1,
+      "instruction": "Lay the red 2x4 brick flat near the top-left corner, long side left to right.",
+      "adds": [
+        {"kind": "brick_2x4", "attributes": {"color": "red"}, "location": [2, 2, 0], "orientation": 0}
+      ]
+    },
+    {
+      "index": 2,
+      "instruction": "Lay the blue 2x4 brick to the right of it, long side top to bottom.",
+      "adds": [
+        {"kind": "brick_2x4", "attributes": {"color": "blue"}, "location": [9, 2, 0], "orientation": 90}
+      ]
+    },
+    {
+      "index": 3,
+      "instruction": "Put the yellow 2x2 brick below the red one.",
+      "adds": [
+        {"kind": "brick_2x2", "attributes": {"color": "yellow"}, "location": [3, 8, 0], "orientation": 0}
+      ]
+    }
+  ]
+}
