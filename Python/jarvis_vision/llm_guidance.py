@@ -86,13 +86,17 @@ def verification_from_dict(d: Dict[str, Any]) -> VerificationResult:
 
 def _vision_lines(verification: VerificationResult) -> list:
     lines = [f"What the camera sees for step {verification.step}: {verification.status.value}."]
+    # A judgement of a plain-language step (jarvis_loop.plan.StepJudgement) describes things in words.
+    for label, attr in (("Visible", "seen"), ("Mistake", "problem"), ("Suggested fix", "fix")):
+        if getattr(verification, attr, None):
+            lines.append(f"- {label}: {getattr(verification, attr)}")
     for err in verification.errors[:MAX_ERRORS_IN_PROMPT]:
         lines.append(f"- Mistake: {explain(err)}")
     if len(verification.errors) > MAX_ERRORS_IN_PROMPT:
         lines.append(f"- ...and {len(verification.errors) - MAX_ERRORS_IN_PROMPT} more mistake(s).")
     for item in verification.pending[:MAX_ERRORS_IN_PROMPT]:
         lines.append(f"- Still to place: {describe(item)}")
-    if not verification.errors and not verification.pending:
+    if not verification.errors and not verification.pending and not getattr(verification, "problem", None):
         lines.append("- No mistakes detected.")
     if verification.reason:
         lines.append(f"- Note: {verification.reason.replace('_', ' ')}.")

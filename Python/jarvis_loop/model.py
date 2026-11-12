@@ -30,7 +30,14 @@ class GeminiAdvisor:
         history = request.history
         if request.narration and history and history[-1] == ("user", request.narration):
             history = history[:-1]  # the engine has already recorded what was just said
-        return build_prompt(request.result, request.narration, request.step.instruction, mode,
+        instruction = request.step.instruction
+        expected = getattr(request.step, "expected_result", "")  # plan steps say what the camera should see
+        if expected:
+            instruction += f"\nWhen this step is done the camera should see: {expected}"
+        mistakes = getattr(request.step, "common_mistakes", None)
+        if mistakes:
+            instruction += "\nMistakes people often make here: " + "; ".join(mistakes)
+        return build_prompt(request.result, request.narration, instruction, mode,
                             task=request.build.name, step=request.step.index,
                             total_steps=len(request.build.steps), trigger=request.trigger, history=history)
 

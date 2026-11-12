@@ -1,10 +1,19 @@
-"""Run the loop on a real camera: webcam -> FrameGate -> ColorGridDetector -> MonitorPipeline -> engine.
+"""Run the loop on a real camera.
+
+    exact LEGO build:      webcam -> FrameGate -> ColorGridDetector -> MonitorPipeline -> engine
+    plain-language plan:   webcam -> FrameGate -> vision model judges the step (PlanPipeline) -> engine
 
     python -m jarvis_loop.live examples/builds/flat_demo.json --calibration cal.json
     python -m jarvis_loop.live examples/builds/flat_demo.json --studs-x 16 --studs-y 16 --save-calibration cal.json
     python -m jarvis_loop.live BUILD --calibration cal.json --video session.mp4     # replay a recording
     python -m jarvis_loop.live BUILD --calibration cal.json --gemini --mic          # main model + microphone
 
+    python -m jarvis_loop.live --plan examples/instructions/paper_airplane.json --gemini   # a generated plan
+    python -m jarvis_loop.live --task "help me replace a bike inner tube" --gemini --mic    # plan it, then follow it
+
+--plan     follow a TaskInstructions JSON file (what `python -m jarvis_instructions "..."` prints). Each step is
+           judged by the vision model from a photo, so this always needs GEMINI_API_KEY and no calibration.
+--task     ask the instruction model for the plan first (needs its LLM server running, see docs/instructions).
 --gemini   advice comes from the main model (needs GEMINI_API_KEY, in the environment or a .env file);
            without it, or whenever the model fails, the rule-based advice is used.
 --mic      what you say is transcribed (Whisper tiny) and sent to JARVIS; needs sounddevice and faster-whisper.
@@ -14,6 +23,7 @@ Without --calibration, the four printed markers are looked for in the first fram
 
 While it runs, type a line and press Enter to talk to JARVIS (works with or without --mic), or:
     c   save the current frame and its top-down view to --snapshots (to check calibration)
+    n   (plans only) the step is done: move to the next one without waiting for the camera
     q   quit
 
 The color-grid detector sees flat builds only: nothing stacked.
@@ -74,6 +84,8 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
             if line.lower() == "c":
                 if snapshot is not None:
                     print(f"saved {snapshot(frame)}")
+            elif line.lower() == "n" and hasattr(engine.pipeline, "confirm"):
+                engine.confirm_step(t)
             elif line:
                 engine.on_speech(line, t)
         while speech is not None and not speech.empty():
@@ -115,7 +127,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     from .camera import FrameSource
 
     ap = argparse.ArgumentParser(description="Run JARVIS on a live camera (or a recorded video).")
-    ap.add_argument("build")
+    ap.add_argument("build", nargs="?", help="an exact build spec (examples/builds/)")
+    ap.add_argument("--plan", help="follow this TaskInstructions JSON file instead of a build spec")
+    ap.add_argument("--task", help="ask the instruction model to plan this request, then follow the plan")
+    ap.add_argument("--check-every", type=float, default=4.0,
+                    help="plans: least seconds between two looks by the vision model")
     ap.add_argument("--camera", type=int, default=0)
     ap.add_argument("--video", help="read this video file instead of the camera")
     ap.add_argument("--calibration", help="JSON from: python -m jarvis_vision.preprocess calibrate")
@@ -136,6 +152,27 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="microphone loudness below this counts as silence; raise it in a noisy room")
     args = ap.parse_args(argv)
 
+    if sum(bool(x) for x in (args.build, args.plan, args.task)) != 1:
+        print("Give exactly one of: a build file, --plan FILE, or --task TEXT.", file=sys.stderr)
+        return 2
+
+    try:
+        plan = build = calibration = judge = None
+        if args.task:
+            print("Planning the task...")
+            plan = plan_from_task(args.task)
+        elif args.plan:
+            plan = load_plan(args.plan)
+        if plan is not None:
+            judge = make_judge(args.model)
+            advisor = make_advisor(args.model) if args.gemini else None
+            source = FrameSource(args.video if args.video else args.camera)
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
+        print(f"Could not start: {exc}", file=sys.stderr)
+        return 2
+    if plan is not None:
+        return _with_microphone(args, source, lambda speech: _run_plan(args, plan, judge, source, advisor, speech))
+
     try:
         build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
         error, warning = unsupported(build)
@@ -155,6 +192,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, KeyError, TypeError, ValueError, AttributeError, RuntimeError) as exc:
         print(f"Could not start: {exc}", file=sys.stderr)
         return 2
+    return _with_microphone(args, source, lambda speech: _run(args, build, calibration, source, advisor, speech))
+
+
+def _with_microphone(args: argparse.Namespace, source: Any, run: Callable[["queue.Queue[str]"], int]) -> int:
+    """Run the loop with the microphone on if asked for; always release the camera and the microphone."""
     mic = None
     try:
         speech: "queue.Queue[str]" = queue.Queue()
@@ -165,21 +207,87 @@ def main(argv: Optional[List[str]] = None) -> int:
             except RuntimeError as exc:
                 print(f"Could not start the microphone: {exc}", file=sys.stderr)
                 return 2
-        return _run(args, build, calibration, source, advisor, speech)
+        return run(speech)
     finally:
         source.close()  # also when calibration fails or the user quits
         if mic is not None:
             mic.stop()
 
 
-def make_advisor(model: Optional[str] = None) -> Any:
-    """The main model as an advisor. Reads a .env file if python-dotenv is installed.
-    Raises RuntimeError without an API key."""
+def _load_env() -> None:
     try:
-        from dotenv import load_dotenv
+        from dotenv import load_dotenv  # optional: reads GEMINI_API_KEY from a .env file
         load_dotenv()
     except ImportError:
         pass
+
+
+def load_plan(path: str) -> Any:
+    from .plan import load_plan as load
+
+    return load(path)
+
+
+def plan_from_task(text: str) -> Any:
+    """Ask the instruction model (jarvis_instructions) for a plan. Raises ValueError if the request
+    is unusable or too vague, RuntimeError if the model cannot be reached or gives no valid plan."""
+    from jarvis_instructions import generate_instructions
+
+    from .plan import usable
+
+    _load_env()
+    try:
+        from jarvis_instructions.backends import make_backend  # picks Ollama or an OpenAI-style server
+    except ImportError:
+        from jarvis_instructions.backends import OpenAICompatBackend as make_backend
+    return usable(generate_instructions(text, make_backend()))
+
+
+def make_judge(model: Optional[str] = None) -> Any:
+    """The vision model that judges plan steps. Raises RuntimeError without an API key."""
+    from .plan import GeminiStepJudge
+
+    _load_env()
+    return GeminiStepJudge(model=model)
+
+
+def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
+              advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None) -> int:
+    import cv2
+
+    from jarvis_vision.preprocess import FrameGate
+
+    from .plan import PlanPipeline, plan_intro
+
+    outputs = [ConsoleOutput(verbose=args.verbose)]
+    if args.log:
+        outputs.append(JsonlLog(args.log))
+    pipeline = PlanPipeline(plan, judge, gate=FrameGate(still_frames=args.still_frames),
+                            min_interval=args.check_every)
+    engine = LoopEngine(pipeline, advisor, outputs=outputs, idle_after=args.idle_after,
+                        intro=plan_intro(plan), finished_text="Task complete. Nice work!")
+    shots = Path(args.snapshots)
+    count = [0]
+
+    def snapshot(frame: Any) -> str:
+        shots.mkdir(parents=True, exist_ok=True)
+        count[0] += 1
+        raw = shots / f"frame_{count[0]:03d}.jpg"
+        cv2.imwrite(str(raw), frame)
+        return str(raw)
+
+    talk = "Speak or type to talk" if args.mic else "Type to talk"
+    advice = f"advice from {advisor.name}" if advisor is not None else "rule-based advice"
+    print(f"Task: {plan.title} ({len(plan.steps)} steps; steps judged by {judge.name}; {advice}).\n"
+          f"{talk}, 'n' when a step is done but JARVIS has not noticed, 'c' for a snapshot, 'q' to quit.\n")
+    run_live(engine, source.frames(), _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech)
+    return 0
+
+
+def make_advisor(model: Optional[str] = None) -> Any:
+    """The main model as an advisor. Reads a .env file if python-dotenv is installed.
+    Raises RuntimeError without an API key."""
+    _load_env()
     from .model import GeminiAdvisor
 
     return GeminiAdvisor(model)

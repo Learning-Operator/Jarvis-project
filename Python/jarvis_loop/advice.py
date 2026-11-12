@@ -36,9 +36,15 @@ class Advisor(Protocol):
 def fallback_advice(request: AdviceRequest) -> str:
     """Advice from the verifier's result and the step text, no model needed."""
     result, step = request.result, request.step
+    problem = getattr(result, "problem", None)  # a model's judgement of a plan step (plan.StepJudgement)
+    if problem:
+        fix = getattr(result, "fix", None)
+        return f"{problem.rstrip('.')}. {fix}" if fix else problem
     if result is not None:
         if result.status == Status.INCORRECT and result.errors:
             return explain(result.errors[0])
         if result.status == Status.IN_PROGRESS and result.pending:
             return f"Next, place the {describe(result.pending[0])}."
+        if result.status == Status.IN_PROGRESS and request.trigger == "vision" and step.instruction:
+            return f"That is fixed. {step.instruction}"  # only reported after a mistake was undone
     return f"Step {step.index}: {step.instruction}" if step.instruction else f"Keep going with step {step.index}."

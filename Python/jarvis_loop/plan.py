@@ -1,0 +1,306 @@
+"""Follow a plain-language plan (jarvis_instructions.TaskInstructions) with the camera.
+
+A LEGO build spec says exactly which part goes where, so ``MonitorPipeline`` can check it
+by measuring. A generated plan ("fold the paper in half") only says what the camera should
+*see* when a step is done (``expected_result``). ``PlanPipeline`` therefore shows the photo
+and the step to the vision model and asks which of four states it is in:
+
+    done         the expected result is visible          -> the loop moves to the next step
+    mistake      something specific is wrong              -> JARVIS says what and how to fix it
+    in_progress  nothing wrong, just not finished         -> silence
+    unclear      the photo cannot show it                 -> silence
+
+    plan = load_plan("examples/instructions/paper_airplane.json")
+    pipeline = PlanPipeline(plan, GeminiStepJudge(), gate=FrameGate())
+    engine = LoopEngine(pipeline, advisor, outputs=[...], intro=plan_intro(plan))
+
+It stands where ``MonitorPipeline`` stands, so the engine, advisors and outputs are unchanged.
+
+Each check is one model call, so they are kept rare: only when the table has settled after
+something moved (``gate``), and never more often than ``min_interval`` seconds.
+
+This is the model's judgement of one photo, not a measurement. ``PlanPipeline.confirm`` lets
+the user move on by hand when the model cannot see that a step is done.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Protocol, Tuple
+
+from jarvis_instructions.models import InstructionFormatError, TaskInstructions
+from jarvis_vision.models import BuildSpec, Status, StepSpec, VerificationResult
+from jarvis_vision.perception import _strip_fences
+
+STATES = ("done", "mistake", "in_progress", "unclear")
+PLAN_DOMAIN = "generic"
+
+
+@dataclass
+class PlanStep(StepSpec):
+    """A plan step in the shape the loop expects, keeping what the camera should see."""
+
+    title: str = ""
+    expected_result: str = ""
+    common_mistakes: List[str] = field(default_factory=list)
+
+
+@dataclass
+class StepJudgement(VerificationResult):
+    """The vision model's view of one step, in the shape the loop expects from the verifier."""
+
+    seen: str = ""                  # what the model says it sees
+    problem: Optional[str] = None   # what is wrong (status INCORRECT)
+    fix: Optional[str] = None       # the next thing to do about it
+    method: str = "model judgement from one photo, not a measurement"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {**super().to_dict(), "seen": self.seen, "problem": self.problem, "fix": self.fix,
+                "method": self.method}
+
+
+class StepJudge(Protocol):
+    def judge(self, frame: Any, plan: TaskInstructions, step: int) -> Dict[str, Any]:
+        """{"state": one of STATES, "confidence": 0..1, "seen": str, "problem": str|None, "fix": str|None}"""
+        ...
+
+
+# ------------------------------------------------------------------ the plan
+
+def load_plan(path: str) -> TaskInstructions:
+    """Read a TaskInstructions JSON file (what jarvis_instructions prints or its API returns)."""
+    return usable(TaskInstructions.from_dict(json.loads(Path(path).read_text(encoding="utf-8"))))
+
+
+def usable(plan: TaskInstructions) -> TaskInstructions:
+    """The plan, or ValueError if it is a request for clarification rather than steps to follow."""
+    if plan.needs_clarification or not plan.steps:
+        questions = " ".join(plan.clarifying_questions) or "it has no steps"
+        raise ValueError(f"the request is too vague to plan. Answer these and ask again: {questions}")
+    return plan
+
+
+def build_from_plan(plan: TaskInstructions) -> BuildSpec:
+    """The plan as a BuildSpec the loop can step through (no parts: there is nothing to measure)."""
+    build_id = re.sub(r"[^a-z0-9]+", "_", plan.title.lower()).strip("_") or "task"
+    steps: List[StepSpec] = [
+        PlanStep(index=s.index, instruction=s.instruction, adds=[], title=s.title,
+                 expected_result=s.expected_result, common_mistakes=list(s.common_mistakes))
+        for s in plan.steps
+    ]
+    return BuildSpec(build_id=build_id, name=plan.title, steps=steps, domain=PLAN_DOMAIN)
+
+
+def plan_intro(plan: TaskInstructions) -> List[str]:
+    """What the user should hear before step 1: the goal, what to get ready, and the hazards."""
+    lines = [f"Task: {plan.title}. Goal: {plan.goal}"]
+    if plan.materials:
+        items = [f"{m.name} ({m.quantity})" if m.quantity else m.name for m in plan.materials]
+        lines.append("You will need: " + ", ".join(items) + ".")
+    lines += [f"Safety: {note}" for note in plan.safety_notes]
+    lines += [f"I am assuming: {a}" for a in plan.assumptions]
+    return lines
+
+
+# ----------------------------------------------------------------- the judge
+
+def judge_prompt(plan: TaskInstructions, step: int) -> str:
+    this = next(s for s in plan.steps if s.index == step)
+    done = [f"{s.index}. {s.instruction}" for s in plan.steps if s.index < step]
+    nxt = next((s for s in plan.steps if s.index == step + 1), None)
+    lines = [
+        "You are checking someone's progress on a hands-on task from one photo of their workspace.",
+        f"Task: {plan.title}",
+        f"Goal: {plan.goal}",
+        "Steps already finished:" if done else "No steps are finished yet.",
+        *done,
+        f"Current step {step} of {len(plan.steps)}: {this.instruction}",
+        f"When this step is done correctly the camera should see: {this.expected_result}",
+    ]
+    if this.common_mistakes:
+        lines.append("Mistakes people often make at this step: " + "; ".join(this.common_mistakes))
+    if nxt:
+        lines.append(f"The step after this one: {nxt.instruction}")
+    lines += [
+        "",
+        "Look only at what is visible in the photo. Do not guess at anything hidden or out of frame.",
+        "Choose the state of the CURRENT step:",
+        '- "done": what the camera should see is clearly visible.',
+        '- "mistake": something specific is visibly wrong and must be undone or corrected.',
+        '- "in_progress": nothing is wrong, the step is simply not finished or not started.',
+        '- "unclear": the photo cannot show it (blurry, blocked by a hand, out of frame, not visible from here).',
+        "Not having done the step yet is in_progress, not a mistake.",
+        "",
+        'Reply with JSON only: {"state": "done" | "mistake" | "in_progress" | "unclear",',
+        ' "confidence": 0.0 to 1.0, "seen": "one sentence on what is visible",',
+        ' "problem": "what is wrong, or null", "fix": "the single next thing to do to correct it, or null"}',
+    ]
+    return "\n".join(lines)
+
+
+def parse_judgement(text: str) -> Dict[str, Any]:
+    """The model's reply as a clean verdict. Raises ValueError if it is not usable JSON."""
+    try:
+        data = json.loads(_strip_fences(text or ""))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"the vision model did not return valid JSON ({exc.msg})") from None
+    if not isinstance(data, dict):
+        raise ValueError("the vision model did not return a JSON object")
+    state = str(data.get("state") or "").strip().lower()
+    try:
+        confidence = max(0.0, min(1.0, float(data.get("confidence", 0.0))))
+    except (TypeError, ValueError):
+        confidence = 0.0
+
+    def clean(v: Any) -> Optional[str]:
+        return str(v).strip() if v not in (None, "", "null") and str(v).strip() else None
+
+    return {"state": state if state in STATES else "unclear", "confidence": confidence,
+            "seen": clean(data.get("seen")) or "", "problem": clean(data.get("problem")),
+            "fix": clean(data.get("fix"))}
+
+
+def encode_frame(frame: Any, max_side: int = 1024) -> Tuple[bytes, str]:
+    """(image bytes, mime type) for the model: a camera frame becomes a JPEG no larger than ``max_side``."""
+    if isinstance(frame, (bytes, bytearray, memoryview)):
+        data = bytes(frame)
+        return data, "image/png" if data[:4] == b"\x89PNG" else "image/jpeg"
+    import cv2
+
+    from jarvis_vision.preprocess import load_image, resize_long_edge
+
+    ok, buffer = cv2.imencode(".jpg", resize_long_edge(load_image(frame), max_side), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    if not ok:
+        raise ValueError("could not encode the frame as a JPEG")
+    return buffer.tobytes(), "image/jpeg"
+
+
+class GeminiStepJudge:
+    """Asks Gemini whether the photo shows the step done. Needs GEMINI_API_KEY."""
+
+    def __init__(self, client: Any = None, model: Optional[str] = None, timeout: float = 30.0) -> None:
+        """``client``: a ``GeminiRecognizer`` (or anything with ``ask_about_image(image, mime, prompt)``).
+        Raises RuntimeError if there is no API key."""
+        if client is None:
+            from jarvis_vision.llm_guidance import make_client
+            client = make_client(model, timeout=timeout)
+        self.client = client
+        self.name = str(getattr(client, "model", None) or model or "gemini")
+
+    def _ask(self, image: bytes, mime: str, prompt: str) -> str:
+        if hasattr(self.client, "ask_about_image"):
+            return self.client.ask_about_image(image, mime, prompt)
+        from jarvis_vision.gemini import build_request, extract_text  # clients without the method yet
+        return extract_text(self.client._post(build_request(image, mime, prompt)))
+
+    def judge(self, frame: Any, plan: TaskInstructions, step: int) -> Dict[str, Any]:
+        image, mime = encode_frame(frame)
+        return parse_judgement(self._ask(image, mime, judge_prompt(plan, step)))
+
+
+# -------------------------------------------------------------- the pipeline
+
+class PlanPipeline:
+    """Stands in for ``MonitorPipeline`` when the task is a TaskInstructions plan.
+
+    ``gate``: optional ``preprocess.FrameGate``. With it, a frame is judged once each time the
+    table settles; give the gate here, not to the engine, so a settled frame that arrives
+    inside ``min_interval`` is judged as soon as the interval is over instead of being lost.
+    Without a gate every frame is a candidate, limited only by ``min_interval``.
+
+    ``min_confidence``: judgements the model is less sure of than this are treated as unclear.
+    """
+
+    def __init__(self, plan: TaskInstructions, judge: StepJudge, gate: Any = None,
+                 min_interval: float = 4.0, min_confidence: float = 0.6, start_step: int = 1) -> None:
+        self.plan = usable(plan)
+        self.build = build_from_plan(plan)
+        self.judge = judge
+        self.gate = gate
+        self.min_interval = min_interval
+        self.min_confidence = min_confidence
+        self.step = start_step
+        self.finished = False
+        self.last_judgement: Optional[StepJudgement] = None  # the latest one, including unclear ones
+        self._wanted = gate is None     # a settled frame is waiting to be judged
+        self._last_check: Optional[float] = None
+        self._last_status: Optional[Status] = None
+        self._last_problem: Optional[str] = None
+
+    def process(self, frame: Any, timestamp: float) -> Optional[StepJudgement]:
+        """Judge the frame if it is time to. Returns a judgement only when there is news:
+        the step is done, a mistake is seen, or the state changed."""
+        if self.finished:
+            return None
+        if self.gate is not None:
+            if self.gate.update(frame):
+                self._wanted = True
+            elif self.gate.last_motion > self.gate.motion_threshold:
+                self._wanted = False    # things are moving again: wait for the next settle
+        if not self._wanted:
+            return None
+        if self._last_check is not None and timestamp - self._last_check < self.min_interval:
+            return None
+        self._wanted = self.gate is None
+        self._last_check = timestamp
+        return self._publish(self._to_result(self.judge.judge(frame, self.plan, self.step), timestamp))
+
+    def confirm(self, timestamp: float) -> Optional[StepJudgement]:
+        """The user says the step is done: move on without asking the model."""
+        if self.finished:
+            return None
+        return self._publish(StepJudgement(
+            build_id=self.build.build_id, step=self.step, status=Status.CORRECT, confidence=1.0,
+            timestamp=timestamp, domain=PLAN_DOMAIN, seen="confirmed by the user", method="confirmed by the user"))
+
+    def _to_result(self, verdict: Dict[str, Any], timestamp: float) -> StepJudgement:
+        state, confidence = verdict.get("state"), float(verdict.get("confidence") or 0.0)
+        status = {"done": Status.CORRECT, "mistake": Status.INCORRECT,
+                  "in_progress": Status.IN_PROGRESS}.get(state, Status.UNCERTAIN)
+        reason = None
+        if status == Status.UNCERTAIN:
+            reason = "cannot_tell_from_the_photo"
+        elif status != Status.IN_PROGRESS and confidence < self.min_confidence:
+            status, reason = Status.UNCERTAIN, "low_confidence_judgement"
+        return StepJudgement(
+            build_id=self.build.build_id, step=self.step, status=status, confidence=confidence,
+            timestamp=timestamp, reason=reason, domain=PLAN_DOMAIN, seen=verdict.get("seen") or "",
+            problem=verdict.get("problem") if status == Status.INCORRECT else None,
+            fix=verdict.get("fix") if status == Status.INCORRECT else None)
+
+    def _publish(self, result: StepJudgement) -> Optional[StepJudgement]:
+        self.last_judgement = result
+        if result.status == Status.UNCERTAIN:
+            return None
+        # Plain progress is reported once. A mistake seen again after the table settled is news
+        # (the user changed something and it is still wrong); without a gate, only a different one is.
+        if result.status == self._last_status:
+            repeat_is_news = self.gate is not None or result.problem != self._last_problem
+            if result.status != Status.INCORRECT or not repeat_is_news:
+                return None
+        self._last_status, self._last_problem = result.status, result.problem
+        if result.status == Status.CORRECT:
+            self._last_status = None
+            if self.step >= len(self.build.steps):
+                self.finished = True
+            else:
+                self.step += 1
+        return result
+
+
+class ScriptedJudge:
+    """For demos and tests: each 'frame' already is the verdict."""
+
+    name = "scripted"
+
+    def judge(self, frame: Any, plan: TaskInstructions, step: int) -> Dict[str, Any]:
+        return dict(frame)
+
+
+__all__ = [
+    "PlanPipeline", "PlanStep", "StepJudgement", "StepJudge", "GeminiStepJudge", "ScriptedJudge",
+    "load_plan", "usable", "build_from_plan", "plan_intro", "judge_prompt", "parse_judgement",
+    "encode_frame", "InstructionFormatError",
+]
