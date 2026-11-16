@@ -1,0 +1,72 @@
+{
+  "schema": "jarvis.assembly/1",
+  "id": "small_shelf",
+  "name": "Small open shelf",
+  "category": "furniture",
+  "units": "mm",
+  "description": "A flat-pack open shelf: a bottom panel, two side panels, a thin back panel and a top panel.",
+  "parts": [
+    {
+      "id": "wide_panel", "name": "Wide panel", "shape": "box", "size_mm": [400, 200, 18],
+      "material": "particle board", "color": "white",
+      "connectors": [
+        {"name": "top_left", "type": "face", "face": "top", "offset_mm": [-191, 0, 0]},
+        {"name": "top_right", "type": "face", "face": "top", "offset_mm": [191, 0, 0]},
+        {"name": "top_back", "type": "face", "face": "top", "offset_mm": [0, 97, 0]},
+        {"name": "bottom_left", "type": "face", "face": "bottom", "offset_mm": [-191, 0, 0]},
+        {"name": "bottom_right", "type": "face", "face": "bottom", "offset_mm": [191, 0, 0]}
+      ]
+    },
+    {
+      "id": "side_panel", "name": "Side panel", "shape": "box", "size_mm": [18, 200, 300],
+      "material": "particle board", "color": "white",
+      "connectors": [
+        {"name": "bottom", "type": "face", "face": "bottom"},
+        {"name": "top", "type": "face", "face": "top"}
+      ]
+    },
+    {
+      "id": "back_panel", "name": "Back panel", "shape": "box", "size_mm": [364, 6, 300],
+      "material": "hardboard", "color": "white",
+      "connectors": [
+        {"name": "bottom", "type": "face", "face": "bottom"}
+      ]
+    }
+  ],
+  "instances": [
+    {"id": "bottom", "part": "wide_panel", "label": "Bottom panel"},
+    {"id": "left_side", "part": "side_panel", "label": "Left side panel"},
+    {"id": "right_side", "part": "side_panel", "label": "Right side panel"},
+    {"id": "back", "part": "back_panel", "label": "Back panel"},
+    {"id": "top", "part": "wide_panel", "label": "Top panel"}
+  ],
+  "joints": [
+    {"id": "j_left", "a": {"part": "bottom", "connector": "top_left"}, "b": {"part": "left_side", "connector": "bottom"},
+     "hardware": [{"name": "8 mm wood dowel", "count": 2}, {"name": "cam lock", "count": 2}]},
+    {"id": "j_right", "a": {"part": "bottom", "connector": "top_right"}, "b": {"part": "right_side", "connector": "bottom"},
+     "hardware": [{"name": "8 mm wood dowel", "count": 2}, {"name": "cam lock", "count": 2}]},
+    {"id": "j_back", "a": {"part": "bottom", "connector": "top_back"}, "b": {"part": "back", "connector": "bottom"},
+     "hardware": [{"name": "small nail", "count": 4}]},
+    {"id": "j_top_left", "a": {"part": "left_side", "connector": "top"}, "b": {"part": "top", "connector": "bottom_left"},
+     "hardware": [{"name": "8 mm wood dowel", "count": 2}, {"name": "cam lock", "count": 2}]},
+    {"id": "j_top_right", "a": {"part": "right_side", "connector": "top"}, "b": {"part": "top", "connector": "bottom_right"},
+     "hardware": [{"name": "8 mm wood dowel", "count": 2}, {"name": "cam lock", "count": 2}]}
+  ],
+  "steps": [
+    {"index": 1, "title": "Lay out the bottom panel", "instruction": "Lay one wide panel flat on the floor, finished side up.",
+     "adds": ["bottom"], "joints": [], "expected_result": "One wide white panel lies flat on its own."},
+    {"index": 2, "title": "Attach the left side", "instruction": "Push two dowels into the left end of the bottom panel and stand a side panel on them, flush with the left edge. Tighten the cam locks.",
+     "adds": ["left_side"], "joints": ["j_left"], "expected_result": "A tall side panel stands upright on the left end of the bottom panel, flush with its edge.",
+     "common_mistakes": ["Standing the side panel inset from the edge instead of flush."]},
+    {"index": 3, "title": "Attach the right side", "instruction": "Do the same on the right end with the second side panel.",
+     "adds": ["right_side"], "joints": ["j_right"], "expected_result": "Two side panels stand upright, one at each end of the bottom panel, parallel to each other."},
+    {"index": 4, "title": "Fit the back panel", "instruction": "Slide the thin back panel down between the sides at the back and nail it to the bottom panel.",
+     "adds": ["back"], "joints": ["j_back"], "expected_result": "A thin panel closes the back between the two sides."},
+    {"index": 5, "title": "Fit the top", "instruction": "Put dowels in the top of both sides, lower the second wide panel onto them and tighten the cam locks.",
+     "adds": ["top"], "joints": ["j_top_left", "j_top_right"], "expected_result": "A wide panel rests on top of both sides, forming an open box with a back."}
+  ],
+  "ground": {"part": "bottom"},
+  "tools": ["screwdriver", "hammer"],
+  "safety_notes": [],
+  "assumptions": ["Standard flat-pack hardware: 8 mm dowels and cam locks."]
+}

@@ -39,7 +39,8 @@
           "instruction": {"type": "string", "description": "What the user does in this step. One main action."},
           "expected_result": {"type": "string", "description": "What a camera should SEE when the step is done correctly."},
           "materials_used": {"type": "array", "items": {"type": "string"}},
-          "common_mistakes": {"type": "array", "items": {"type": "string"}}
+          "common_mistakes": {"type": "array", "items": {"type": "string"}},
+          "reference": {"type": "string", "description": "Optional. The assembly graph state after this step, as text. Filled by jarvis_assembly, never by the planning model."}
         }
       }
     },

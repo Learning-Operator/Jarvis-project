@@ -45,6 +45,7 @@ class PlanStep(StepSpec):
     title: str = ""
     expected_result: str = ""
     common_mistakes: List[str] = field(default_factory=list)
+    reference: str = ""             # the assembly graph state after this step, when the plan has one
 
 
 @dataclass
@@ -87,7 +88,8 @@ def build_from_plan(plan: TaskInstructions) -> BuildSpec:
     build_id = re.sub(r"[^a-z0-9]+", "_", plan.title.lower()).strip("_") or "task"
     steps: List[StepSpec] = [
         PlanStep(index=s.index, instruction=s.instruction, adds=[], title=s.title,
-                 expected_result=s.expected_result, common_mistakes=list(s.common_mistakes))
+                 expected_result=s.expected_result, common_mistakes=list(s.common_mistakes),
+                 reference=s.reference)
         for s in plan.steps
     ]
     return BuildSpec(build_id=build_id, name=plan.title, steps=steps, domain=PLAN_DOMAIN)
@@ -121,6 +123,9 @@ def judge_prompt(plan: TaskInstructions, step: int) -> str:
     ]
     if this.common_mistakes:
         lines.append("Mistakes people often make at this step: " + "; ".join(this.common_mistakes))
+    if this.reference:
+        lines += ["Exact reference for this step, computed from the assembly plan (use it to judge positions,"
+                  " orientation and which parts are attached; the photo will not show coordinates):", this.reference]
     if nxt:
         lines.append(f"The step after this one: {nxt.instruction}")
     lines += [

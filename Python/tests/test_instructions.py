@@ -71,12 +71,14 @@ class FormatTests(unittest.TestCase):
         schema = load_schema()
         self.assertEqual(set(schema["properties"]) - {"meta"}, set(TaskInstructions.from_dict(json.loads(GOOD)).to_dict()))
         step_props = set(schema["properties"]["steps"]["items"]["properties"])
-        self.assertEqual(step_props, set(TaskInstructions.from_dict(json.loads(GOOD)).steps[0].to_dict()))
+        # "reference" is optional and written only when set (jarvis_assembly fills it), like "meta"
+        self.assertEqual(step_props - {"reference"}, set(TaskInstructions.from_dict(json.loads(GOOD)).steps[0].to_dict()))
 
     def test_llm_schema_drops_code_filled_fields(self):
         s = llm_schema()
         self.assertNotIn("meta", s["properties"])
         self.assertNotIn("schema_version", s["required"])
+        self.assertNotIn("reference", s["properties"]["steps"]["items"]["properties"])
 
     def test_examples_validate_against_json_schema_if_available(self):
         try:

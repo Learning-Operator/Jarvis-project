@@ -15,7 +15,8 @@ python -m jarvis_loop.live --task "help me replace a bike inner tube" --gemini -
 
 Details: [docs/loop/README.md](docs/loop/README.md). The parts: instruction generation
 ([docs/instructions](docs/instructions/README.md)), vision (below), the live loop
-([docs/loop](docs/loop/README.md)).
+([docs/loop](docs/loop/README.md)), and the 3D assembly graph for LEGO, furniture and CAD builds
+([docs/assembly](docs/assembly/README.md)).
 
 ## Try the vision demo
 
