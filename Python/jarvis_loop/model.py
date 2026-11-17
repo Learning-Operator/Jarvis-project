@@ -37,6 +37,9 @@ class GeminiAdvisor:
         mistakes = getattr(request.step, "common_mistakes", None)
         if mistakes:
             instruction += "\nMistakes people often make here: " + "; ".join(mistakes)
+        reference = getattr(request.step, "reference", "")  # assembly plans: the graph state after this step
+        if reference:
+            instruction += "\nReference model of the build after this step:\n" + reference
         return build_prompt(request.result, request.narration, instruction, mode,
                             task=request.build.name, step=request.step.index,
                             total_steps=len(request.build.steps), trigger=request.trigger, history=history)

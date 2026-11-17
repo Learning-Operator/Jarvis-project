@@ -83,9 +83,10 @@ class Step:
     expected_result: str            # what a camera should see when it is done
     materials_used: List[str] = field(default_factory=list)
     common_mistakes: List[str] = field(default_factory=list)
+    reference: str = ""             # optional: the assembly graph state after this step, as text
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out = {
             "index": self.index,
             "title": self.title,
             "instruction": self.instruction,
@@ -93,6 +94,9 @@ class Step:
             "materials_used": list(self.materials_used),
             "common_mistakes": list(self.common_mistakes),
         }
+        if self.reference:
+            out["reference"] = self.reference
+        return out
 
 
 @dataclass
@@ -136,6 +140,7 @@ class TaskInstructions:
                 expected_result=_text(s, "expected_result", where),
                 materials_used=_text_list(s, "materials_used", where),
                 common_mistakes=_text_list(s, "common_mistakes", where),
+                reference=_text(s, "reference", where, required=False),
             ))
         materials = [Material.from_dict(m, f"materials[{i}].") for i, m in enumerate(_dict_list(d, "materials", ""))]
         meta = d.get("meta") or {}
