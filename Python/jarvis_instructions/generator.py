@@ -9,6 +9,7 @@ validate -> if invalid, show the model its own error and ask again (up to
 ``max_retries`` more times) -> attach provenance in ``meta``.
 """
 from __future__ import annotations
+from .context import PlanningContext
 
 import copy
 import json
@@ -97,11 +98,21 @@ def clean_prompt(text: Any) -> str:
     return text
 
 
-def build_messages(user_prompt: str) -> List[Dict[str, str]]:
+def build_messages(
+    user_prompt: str,
+    context: PlanningContext | None = None
+) -> List[Dict[str, str]]:
+
+    user_content = f"<request>\n{user_prompt}\n</request>"
+
+    if context is not None:
+        context_json = json.dumps(context.to_dict(), indent=2)
+        user_content += f"\n<context>\n{context_json}\n</context>"
+
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": f"<request>\n{user_prompt}\n</request>"},
-    ]
+        {"role": "user", "content": user_content},
+    ]   
 
 
 def extract_json(text: str) -> Dict[str, Any]:
