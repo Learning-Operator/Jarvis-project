@@ -1,0 +1,377 @@
+{
+  "arduino_uno": {
+    "name": "Arduino Uno",
+    "category": "mcu",
+    "mount": "offboard",
+    "label": "Arduino Uno",
+    "electrical": {"logic_v": 5.0, "pin_max_ma": 20, "pin_abs_ma": 40, "source": true},
+    "pins": [
+      {"name": "D0", "role": "gpio", "caps": ["digital", "serial_rx"], "aliases": ["0", "RX"]},
+      {"name": "D1", "role": "gpio", "caps": ["digital", "serial_tx"], "aliases": ["1", "TX"]},
+      {"name": "D2", "role": "gpio", "caps": ["digital", "interrupt"], "aliases": ["2"]},
+      {"name": "D3", "role": "gpio", "caps": ["digital", "pwm", "interrupt"], "aliases": ["3"]},
+      {"name": "D4", "role": "gpio", "caps": ["digital"], "aliases": ["4"]},
+      {"name": "D5", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["5"]},
+      {"name": "D6", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["6"]},
+      {"name": "D7", "role": "gpio", "caps": ["digital"], "aliases": ["7"]},
+      {"name": "D8", "role": "gpio", "caps": ["digital"], "aliases": ["8"]},
+      {"name": "D9", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["9"]},
+      {"name": "D10", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["10"]},
+      {"name": "D11", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["11"]},
+      {"name": "D12", "role": "gpio", "caps": ["digital"], "aliases": ["12"]},
+      {"name": "D13", "role": "gpio", "caps": ["digital"], "aliases": ["13", "LED_BUILTIN"]},
+      {"name": "A0", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["14"]},
+      {"name": "A1", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["15"]},
+      {"name": "A2", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["16"]},
+      {"name": "A3", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["17"]},
+      {"name": "A4", "role": "gpio", "caps": ["digital", "analog_in", "i2c_sda"], "aliases": ["18", "SDA"]},
+      {"name": "A5", "role": "gpio", "caps": ["digital", "analog_in", "i2c_scl"], "aliases": ["19", "SCL"]},
+      {"name": "5V", "role": "power_out", "voltage": 5.0, "max_ma": 450, "aliases": ["+5V"]},
+      {"name": "3V3", "role": "power_out", "voltage": 3.3, "max_ma": 50, "aliases": ["3.3V", "+3V3"]},
+      {"name": "VIN", "role": "power_in", "optional": true},
+      {"name": "GND", "role": "ground", "aliases": ["GND1"]},
+      {"name": "GND.2", "role": "ground", "aliases": ["GND2"]},
+      {"name": "GND.3", "role": "ground", "aliases": ["GND3"]},
+      {"name": "AREF", "role": "nc", "optional": true},
+      {"name": "IOREF", "role": "nc", "optional": true},
+      {"name": "RESET", "role": "nc", "optional": true, "aliases": ["RST"]}
+    ],
+    "internal": [["GND", "GND.2", "GND.3"]],
+    "visual": {"color": "#1f6fb2"},
+    "notes": "Powered over USB while you upload. The female headers take jumper wires directly."
+  },
+  "arduino_nano": {
+    "name": "Arduino Nano",
+    "category": "mcu",
+    "mount": "straddle",
+    "label": "Arduino Nano",
+    "electrical": {"logic_v": 5.0, "pin_max_ma": 20, "pin_abs_ma": 40, "source": true},
+    "straddle": {
+      "top": ["D13", "3V3", "AREF", "A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "5V", "RESET", "GND", "VIN"],
+      "bottom": ["D12", "D11", "D10", "D9", "D8", "D7", "D6", "D5", "D4", "D3", "D2", "GND.2", "RESET.2", "D0", "D1"],
+      "col_offsets": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    },
+    "pins": [
+      {"name": "D0", "role": "gpio", "caps": ["digital", "serial_rx"], "aliases": ["0", "RX", "RX0"]},
+      {"name": "D1", "role": "gpio", "caps": ["digital", "serial_tx"], "aliases": ["1", "TX", "TX1"]},
+      {"name": "D2", "role": "gpio", "caps": ["digital", "interrupt"], "aliases": ["2"]},
+      {"name": "D3", "role": "gpio", "caps": ["digital", "pwm", "interrupt"], "aliases": ["3"]},
+      {"name": "D4", "role": "gpio", "caps": ["digital"], "aliases": ["4"]},
+      {"name": "D5", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["5"]},
+      {"name": "D6", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["6"]},
+      {"name": "D7", "role": "gpio", "caps": ["digital"], "aliases": ["7"]},
+      {"name": "D8", "role": "gpio", "caps": ["digital"], "aliases": ["8"]},
+      {"name": "D9", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["9"]},
+      {"name": "D10", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["10"]},
+      {"name": "D11", "role": "gpio", "caps": ["digital", "pwm"], "aliases": ["11"]},
+      {"name": "D12", "role": "gpio", "caps": ["digital"], "aliases": ["12"]},
+      {"name": "D13", "role": "gpio", "caps": ["digital"], "aliases": ["13", "LED_BUILTIN"]},
+      {"name": "A0", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["14"]},
+      {"name": "A1", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["15"]},
+      {"name": "A2", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["16"]},
+      {"name": "A3", "role": "gpio", "caps": ["digital", "analog_in"], "aliases": ["17"]},
+      {"name": "A4", "role": "gpio", "caps": ["digital", "analog_in", "i2c_sda"], "aliases": ["18", "SDA"]},
+      {"name": "A5", "role": "gpio", "caps": ["digital", "analog_in", "i2c_scl"], "aliases": ["19", "SCL"]},
+      {"name": "A6", "role": "gpio", "caps": ["analog_in"], "aliases": ["20"]},
+      {"name": "A7", "role": "gpio", "caps": ["analog_in"], "aliases": ["21"]},
+      {"name": "5V", "role": "power_out", "voltage": 5.0, "max_ma": 450, "aliases": ["+5V"]},
+      {"name": "3V3", "role": "power_out", "voltage": 3.3, "max_ma": 50, "aliases": ["3.3V"]},
+      {"name": "VIN", "role": "power_in", "optional": true},
+      {"name": "GND", "role": "ground"},
+      {"name": "GND.2", "role": "ground"},
+      {"name": "AREF", "role": "nc", "optional": true, "aliases": ["REF"]},
+      {"name": "RESET", "role": "nc", "optional": true, "aliases": ["RST"]},
+      {"name": "RESET.2", "role": "nc", "optional": true, "aliases": ["RST.2"]}
+    ],
+    "internal": [["GND", "GND.2"], ["RESET", "RESET.2"]],
+    "visual": {"color": "#1f6fb2"},
+    "notes": "Sits across the centre gap of the breadboard, USB end at the left. A6 and A7 are analog input only."
+  },
+  "resistor": {
+    "name": "Resistor",
+    "category": "passive",
+    "mount": "inline",
+    "label": "{resistance} resistor",
+    "span": [3, 6], "preferred_span": 4,
+    "params": {"resistance": {"unit": "ohm", "required": true}},
+    "pins": [{"name": "1", "role": "passive", "aliases": ["a", "left"]}, {"name": "2", "role": "passive", "aliases": ["b", "right"]}],
+    "electrical": {"resistors": [{"a": "1", "b": "2", "param": "resistance"}]},
+    "symmetric": true,
+    "visual": {"color": "#d8b26e"},
+    "notes": "Either way round works."
+  },
+  "led": {
+    "name": "LED",
+    "category": "output",
+    "mount": "inline",
+    "label": "{color} LED",
+    "span": [1, 1], "preferred_span": 1,
+    "params": {"color": {"default": "red"}},
+    "pins": [
+      {"name": "anode", "role": "anode", "aliases": ["A", "+", "long", "anode_long"]},
+      {"name": "cathode", "role": "cathode", "aliases": ["K", "C", "-", "short"]}
+    ],
+    "polarized": true,
+    "electrical": {
+      "junctions": [{"from": "anode", "to": "cathode", "kind": "led", "vf": 2.0, "if_max_ma": 20, "if_abs_ma": 30}],
+      "vf_by_color": {"red": 2.0, "orange": 2.0, "yellow": 2.1, "green": 2.2, "blue": 3.0, "white": 3.0, "pink": 3.0, "purple": 3.0}
+    },
+    "visual": {"color": "param:color"},
+    "notes": "The long leg is the anode (+); the flat edge of the rim marks the cathode (-)."
+  },
+  "rgb_led": {
+    "name": "RGB LED (common cathode)",
+    "category": "output",
+    "mount": "inline",
+    "label": "RGB LED",
+    "offsets": [0, 1, 2, 3],
+    "pins": [
+      {"name": "R", "role": "anode", "aliases": ["red"]},
+      {"name": "K", "role": "cathode", "aliases": ["cathode", "common", "-", "GND"]},
+      {"name": "G", "role": "anode", "aliases": ["green"]},
+      {"name": "B", "role": "anode", "aliases": ["blue"]}
+    ],
+    "polarized": true,
+    "electrical": {"junctions": [
+      {"from": "R", "to": "K", "kind": "led", "vf": 2.0, "if_max_ma": 20, "if_abs_ma": 30, "color": "red"},
+      {"from": "G", "to": "K", "kind": "led", "vf": 3.0, "if_max_ma": 20, "if_abs_ma": 30, "color": "green"},
+      {"from": "B", "to": "K", "kind": "led", "vf": 3.0, "if_max_ma": 20, "if_abs_ma": 30, "color": "blue"}
+    ]},
+    "visual": {"color": "#e0e0e0"},
+    "notes": "The longest leg is the common cathode, second from the flat edge."
+  },
+  "diode": {
+    "name": "Diode (1N4007)",
+    "category": "semiconductor",
+    "mount": "inline",
+    "label": "diode",
+    "span": [3, 5], "preferred_span": 4,
+    "pins": [{"name": "anode", "role": "anode", "aliases": ["A", "+"]}, {"name": "cathode", "role": "cathode", "aliases": ["K", "C", "-", "band"]}],
+    "polarized": true,
+    "electrical": {"junctions": [{"from": "anode", "to": "cathode", "kind": "diode", "vf": 0.7, "if_max_ma": 1000, "if_abs_ma": 1000}]},
+    "visual": {"color": "#333333"},
+    "notes": "The silver band is the cathode."
+  },
+  "pushbutton": {
+    "name": "Push button (4-leg tactile)",
+    "category": "input",
+    "mount": "straddle",
+    "label": "push button",
+    "straddle": {"top": ["1a", "2a"], "bottom": ["1b", "2b"], "col_offsets": [0, 2]},
+    "pins": [
+      {"name": "1a", "role": "switch"}, {"name": "1b", "role": "switch"},
+      {"name": "2a", "role": "switch"}, {"name": "2b", "role": "switch"}
+    ],
+    "internal": [["1a", "1b"], ["2a", "2b"]],
+    "electrical": {"switches": [["1a", "2a"]]},
+    "visual": {"color": "#444444"},
+    "notes": "Straddles the centre gap. The legs facing each other across the gap are always joined; pressing joins the left pair to the right pair. Use one leg from each side (1a and 2a) in the circuit."
+  },
+  "potentiometer": {
+    "name": "Potentiometer",
+    "category": "input",
+    "mount": "inline",
+    "label": "{resistance} potentiometer",
+    "offsets": [0, 1, 2],
+    "params": {"resistance": {"unit": "ohm", "default": "10k"}},
+    "pins": [{"name": "1", "role": "passive", "aliases": ["left"]}, {"name": "wiper", "role": "passive", "aliases": ["W", "middle", "2_wiper"]}, {"name": "2", "role": "passive", "aliases": ["right", "3"]}],
+    "electrical": {"resistors": [
+      {"a": "1", "b": "2", "param": "resistance"},
+      {"a": "1", "b": "wiper", "variable": true},
+      {"a": "wiper", "b": "2", "variable": true}
+    ]},
+    "visual": {"color": "#2d6cdf"},
+    "notes": "The middle leg is the wiper."
+  },
+  "photoresistor": {
+    "name": "Photoresistor (LDR)",
+    "category": "sensor",
+    "mount": "inline",
+    "label": "photoresistor",
+    "span": [1, 3], "preferred_span": 2,
+    "pins": [{"name": "1", "role": "passive"}, {"name": "2", "role": "passive"}],
+    "electrical": {"resistors": [{"a": "1", "b": "2", "ohms": 1000, "note": "about 1 kOhm in bright light, 100 kOhm or more in the dark"}]},
+    "symmetric": true,
+    "visual": {"color": "#c96f3b"},
+    "notes": "Either way round works."
+  },
+  "capacitor_ceramic": {
+    "name": "Ceramic capacitor",
+    "category": "passive",
+    "mount": "inline",
+    "label": "{capacitance} ceramic capacitor",
+    "span": [1, 2], "preferred_span": 1,
+    "params": {"capacitance": {"unit": "F", "default": "100n"}},
+    "pins": [{"name": "1", "role": "passive"}, {"name": "2", "role": "passive"}],
+    "symmetric": true,
+    "visual": {"color": "#d9a441"}
+  },
+  "capacitor_electrolytic": {
+    "name": "Electrolytic capacitor",
+    "category": "passive",
+    "mount": "inline",
+    "label": "{capacitance} electrolytic capacitor",
+    "span": [1, 1], "preferred_span": 1,
+    "params": {"capacitance": {"unit": "F", "required": true}, "voltage": {"unit": "V", "default": "16"}},
+    "pins": [{"name": "plus", "role": "plus", "aliases": ["+", "long"]}, {"name": "minus", "role": "minus", "aliases": ["-", "short", "stripe"]}],
+    "polarized": true,
+    "visual": {"color": "#2b2b6b"},
+    "notes": "The stripe on the can marks the minus leg; the long leg is plus."
+  },
+  "buzzer_active": {
+    "name": "Active buzzer",
+    "category": "output",
+    "mount": "inline",
+    "label": "active buzzer",
+    "span": [3, 3], "preferred_span": 3,
+    "pins": [{"name": "plus", "role": "plus", "aliases": ["+", "long"]}, {"name": "minus", "role": "minus", "aliases": ["-", "short"]}],
+    "polarized": true,
+    "electrical": {"loads": [{"a": "plus", "b": "minus", "current_ma": 30, "directed": true}]},
+    "visual": {"color": "#222222"},
+    "notes": "Beeps by itself when powered; the + is marked on top."
+  },
+  "buzzer_passive": {
+    "name": "Passive buzzer",
+    "category": "output",
+    "mount": "inline",
+    "label": "passive buzzer",
+    "span": [3, 3], "preferred_span": 3,
+    "pins": [{"name": "plus", "role": "plus", "aliases": ["+"]}, {"name": "minus", "role": "minus", "aliases": ["-"]}],
+    "polarized": true,
+    "electrical": {"loads": [{"a": "plus", "b": "minus", "current_ma": 20, "directed": false}]},
+    "visual": {"color": "#222222"},
+    "notes": "Needs tone() to make a sound."
+  },
+  "npn_transistor": {
+    "name": "NPN transistor (PN2222A)",
+    "category": "semiconductor",
+    "mount": "inline",
+    "label": "NPN transistor",
+    "offsets": [0, 1, 2],
+    "pins": [{"name": "E", "role": "emitter", "aliases": ["emitter"]}, {"name": "B", "role": "base", "aliases": ["base"]}, {"name": "C", "role": "collector", "aliases": ["collector"]}],
+    "polarized": true,
+    "electrical": {
+      "junctions": [{"from": "B", "to": "E", "kind": "base", "vf": 0.7, "if_max_ma": 50, "if_abs_ma": 100}],
+      "channels": [{"from": "C", "to": "E", "max_ma": 600}]
+    },
+    "visual": {"color": "#222222"},
+    "notes": "Flat face toward you, legs down: emitter, base, collector from left to right (PN2222A; other parts differ)."
+  },
+  "dc_motor": {
+    "name": "Small DC motor",
+    "category": "actuator",
+    "mount": "offboard",
+    "label": "DC motor",
+    "pins": [{"name": "1", "role": "passive", "aliases": ["+", "red"]}, {"name": "2", "role": "passive", "aliases": ["-", "black"]}],
+    "electrical": {"loads": [{"a": "1", "b": "2", "current_ma": 200, "peak_ma": 800, "inductive": true}]},
+    "visual": {"color": "#888888"},
+    "notes": "Never drive from an Arduino pin directly: use a transistor and a flyback diode."
+  },
+  "servo": {
+    "name": "Micro servo (SG90)",
+    "category": "actuator",
+    "mount": "offboard",
+    "label": "micro servo",
+    "pins": [
+      {"name": "signal", "role": "signal_in", "aliases": ["S", "orange", "yellow", "PWM"]},
+      {"name": "vcc", "role": "power_in", "supply_v": [4.8, 6.0], "aliases": ["V+", "red", "+", "VCC"]},
+      {"name": "gnd", "role": "ground", "aliases": ["brown", "black", "-", "GND"]}
+    ],
+    "electrical": {"current_ma": 150, "peak_ma": 650},
+    "visual": {"color": "#2a5bd7"},
+    "notes": "Brown or black wire is ground, red is power, orange or yellow is signal."
+  },
+  "hc_sr04": {
+    "name": "Ultrasonic distance sensor (HC-SR04)",
+    "category": "sensor",
+    "mount": "inline",
+    "label": "HC-SR04 ultrasonic sensor",
+    "offsets": [0, 1, 2, 3],
+    "pins": [
+      {"name": "VCC", "role": "power_in", "supply_v": [4.5, 5.5]},
+      {"name": "Trig", "role": "signal_in", "aliases": ["TRIG"]},
+      {"name": "Echo", "role": "signal_out", "logic_v": 5.0, "aliases": ["ECHO"]},
+      {"name": "GND", "role": "ground"}
+    ],
+    "electrical": {"current_ma": 15},
+    "visual": {"color": "#2667b8"},
+    "notes": "Plug its four pins into four columns, sensor facing away from the board."
+  },
+  "dht11": {
+    "name": "Temperature and humidity sensor module (DHT11)",
+    "category": "sensor",
+    "mount": "inline",
+    "label": "DHT11 sensor module",
+    "offsets": [0, 1, 2],
+    "pins": [
+      {"name": "DATA", "role": "signal", "aliases": ["S", "OUT", "SIG"]},
+      {"name": "VCC", "role": "power_in", "supply_v": [3.3, 5.5], "aliases": ["+"]},
+      {"name": "GND", "role": "ground", "aliases": ["-"]}
+    ],
+    "electrical": {"current_ma": 3},
+    "visual": {"color": "#4f8fd6"},
+    "notes": "Pin order differs between modules: read the labels printed on yours."
+  },
+  "tmp36": {
+    "name": "Temperature sensor (TMP36)",
+    "category": "sensor",
+    "mount": "inline",
+    "label": "TMP36 temperature sensor",
+    "offsets": [0, 1, 2],
+    "pins": [
+      {"name": "VS", "role": "power_in", "supply_v": [2.7, 5.5], "aliases": ["+VS", "VCC", "+"]},
+      {"name": "VOUT", "role": "signal_out", "analog": true, "aliases": ["OUT"]},
+      {"name": "GND", "role": "ground", "aliases": ["-"]}
+    ],
+    "polarized": true,
+    "electrical": {"current_ma": 1},
+    "visual": {"color": "#222222"},
+    "notes": "Flat face toward you: +Vs, Vout, GND from left to right. Backwards it gets hot."
+  },
+  "lcd1602_i2c": {
+    "name": "16x2 LCD with I2C backpack",
+    "category": "module",
+    "mount": "offboard",
+    "label": "16x2 I2C LCD",
+    "params": {"address": {"default": "0x27"}},
+    "pins": [
+      {"name": "GND", "role": "ground"},
+      {"name": "VCC", "role": "power_in", "supply_v": [4.5, 5.5]},
+      {"name": "SDA", "role": "i2c_sda"},
+      {"name": "SCL", "role": "i2c_scl"}
+    ],
+    "electrical": {"current_ma": 30, "i2c": true},
+    "visual": {"color": "#3b7d3b"},
+    "notes": "Common addresses are 0x27 and 0x3F."
+  },
+  "battery_9v": {
+    "name": "9 V battery with snap clip",
+    "category": "power",
+    "mount": "offboard",
+    "label": "9 V battery",
+    "electrical": {"source": true},
+    "pins": [{"name": "plus", "role": "power_out", "voltage": 9.0, "max_ma": 300, "aliases": ["+", "red"]}, {"name": "minus", "role": "ground", "aliases": ["-", "black"]}],
+    "visual": {"color": "#c0392b"},
+    "notes": "Connect it last."
+  },
+  "battery_aa_pack": {
+    "name": "4 x AA battery pack (6 V)",
+    "category": "power",
+    "mount": "offboard",
+    "label": "4 x AA battery pack",
+    "electrical": {"source": true},
+    "pins": [{"name": "plus", "role": "power_out", "voltage": 6.0, "max_ma": 1500, "aliases": ["+", "red"]}, {"name": "minus", "role": "ground", "aliases": ["-", "black"]}],
+    "visual": {"color": "#333333"},
+    "notes": "Connect it last."
+  },
+  "dc_supply": {
+    "name": "DC power supply",
+    "category": "power",
+    "mount": "offboard",
+    "label": "{voltage} supply",
+    "electrical": {"source": true},
+    "params": {"voltage": {"unit": "V", "default": "5"}},
+    "pins": [{"name": "plus", "role": "power_out", "voltage": "param:voltage", "max_ma": 1000, "aliases": ["+", "red"]}, {"name": "minus", "role": "ground", "aliases": ["-", "black"]}],
+    "visual": {"color": "#555555"}
+  }
+}

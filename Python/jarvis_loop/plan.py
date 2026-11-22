@@ -124,8 +124,9 @@ def judge_prompt(plan: TaskInstructions, step: int) -> str:
     if this.common_mistakes:
         lines.append("Mistakes people often make at this step: " + "; ".join(this.common_mistakes))
     if this.reference:
-        lines += ["Exact reference for this step, computed from the assembly plan (use it to judge positions,"
-                  " orientation and which parts are attached; the photo will not show coordinates):", this.reference]
+        lines += ["Exact reference for this step, computed from the build plan (use it to judge positions,"
+                  " orientation and which parts are attached or connected; the photo will not show coordinates):",
+                  this.reference]
     if nxt:
         lines.append(f"The step after this one: {nxt.instruction}")
     lines += [

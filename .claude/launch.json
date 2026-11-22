@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "jarvis-api",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["Python/server.py"],
+      "port": 5000
+    },
+    {
+      "name": "jarvis-web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev", "--", "--port", "5173", "--strictPort"],
+      "port": 5173
+    }
+  ]
+}

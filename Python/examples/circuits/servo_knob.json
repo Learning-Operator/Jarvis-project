@@ -1,0 +1,25 @@
+{
+  "schema": "jarvis.circuit/1",
+  "id": "servo_knob",
+  "name": "Turn a servo with a knob",
+  "description": "A potentiometer on A0 sets the angle of a micro servo on pin 9.",
+  "board": "breadboard_half",
+  "components": [
+    {"id": "U1", "type": "arduino_uno"},
+    {"id": "POT1", "type": "potentiometer", "params": {"resistance": "10k"}},
+    {"id": "M1", "type": "servo"}
+  ],
+  "nets": [
+    {"name": "5V", "pins": ["U1.5V", "POT1.1", "M1.vcc"]},
+    {"name": "GND", "pins": ["U1.GND", "POT1.2", "M1.gnd"]},
+    {"name": "KNOB", "pins": ["POT1.wiper", "U1.A0"]},
+    {"name": "SERVO", "pins": ["U1.D9", "M1.signal"]}
+  ],
+  "firmware": {
+    "target": "U1",
+    "libraries": ["Servo"],
+    "sketch": "#include <Servo.h>\n\nServo arm;\n\nvoid setup() {\n  arm.attach(9);\n}\n\nvoid loop() {\n  int knob = analogRead(A0);\n  arm.write(map(knob, 0, 1023, 0, 180));\n  delay(15);\n}\n"
+  },
+  "behaviour": "Turning the knob turns the servo arm to match, from one end to the other.",
+  "assumptions": ["One SG90-style micro servo, light load, powered from the Uno's 5V pin over USB."]
+}

@@ -240,7 +240,18 @@ def plan_from_task(text: str) -> Any:
         from jarvis_instructions.backends import make_backend  # picks Ollama or an OpenAI-style server
     except ImportError:
         from jarvis_instructions.backends import OpenAICompatBackend as make_backend
-    return usable(generate_instructions(text, make_backend()))
+    backend = make_backend()
+    try:
+        from jarvis_circuit.plan import plan_for_task  # wiring / Arduino requests get a checked circuit
+        circuit_plan = plan_for_task(text, backend)
+    except ValueError:
+        raise
+    except Exception as exc:
+        print(f"(circuit designer unavailable, planning normally: {exc})", file=sys.stderr)
+        circuit_plan = None
+    if circuit_plan is not None:
+        return usable(circuit_plan)
+    return usable(generate_instructions(text, backend))
 
 
 def make_judge(model: Optional[str] = None) -> Any:
