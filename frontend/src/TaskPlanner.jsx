@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import "./vision.css";
 import "./taskplanner.css";
+import CircuitView from "./CircuitView.jsx";
 import {
   fetchExample, fetchExamples, fetchStatus, followUpPrompt, formatElapsed, friendlyError, generatePlan, statusLine,
 } from "./planner.js";
@@ -46,6 +47,9 @@ function Plan({ plan, onCopy, copied }) {
           <MaterialList title="Materials" items={supplies} />
           <MaterialList title="Tools" items={tools} />
         </div>
+      )}
+      {plan.meta?.circuit_view && (
+        <CircuitView key={`${plan.meta.circuit_id}|${plan.meta.generated_at || ""}`} view={plan.meta.circuit_view} />
       )}
       <ol className="tp-steps" aria-label="Instructions">
         {plan.steps.map((s) => (

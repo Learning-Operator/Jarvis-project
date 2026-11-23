@@ -5,6 +5,7 @@ import {
   applyAnswer, cameraError, confirmStep, emptyLive, endSession, fetchLiveStatus, progress, sendAudio, sendFrame,
   sendText, spokenText, startSession, verdictLabel,
 } from "./live.js";
+import CircuitView from "./CircuitView.jsx";
 
 const FRAME_EVERY_MS = 1000; // the server looks only when the table settles; this is just the sampling rate
 const FRAME_WIDTH = 640;
@@ -303,6 +304,9 @@ export default function LivePanel({ plan }) {
               <>
                 <p className="lv-instruction">{current.instruction}</p>
                 <p className="tp-expect"><b>Camera should see</b> {current.expected_result}</p>
+                {plan.meta?.circuit_view && (
+                  <CircuitView view={plan.meta.circuit_view} step={state.step} title="This step on the board" />
+                )}
               </>
             )}
             {!finished && (

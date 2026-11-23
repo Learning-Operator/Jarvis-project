@@ -1,0 +1,25 @@
+{
+  "schema": "jarvis.circuit/1",
+  "id": "button_led",
+  "name": "Light an LED while a button is pressed",
+  "description": "A push button on pin 2 (with the internal pull-up) switches an LED on pin 8.",
+  "board": "breadboard_half",
+  "components": [
+    {"id": "U1", "type": "arduino_uno"},
+    {"id": "SW1", "type": "pushbutton"},
+    {"id": "R1", "type": "resistor", "params": {"resistance": "330"}},
+    {"id": "LED1", "type": "led", "params": {"color": "green"}}
+  ],
+  "nets": [
+    {"name": "BUTTON", "pins": ["U1.D2", "SW1.1a"]},
+    {"name": "GND", "pins": ["SW1.2a", "LED1.cathode", "U1.GND"]},
+    {"name": "LED_DRIVE", "pins": ["U1.D8", "R1.1"]},
+    {"name": "LED_ANODE", "pins": ["R1.2", "LED1.anode"]}
+  ],
+  "firmware": {
+    "target": "U1",
+    "sketch": "const int buttonPin = 2;\nconst int ledPin = 8;\n\nvoid setup() {\n  pinMode(buttonPin, INPUT_PULLUP);\n  pinMode(ledPin, OUTPUT);\n}\n\nvoid loop() {\n  // the button pulls the pin LOW when pressed\n  digitalWrite(ledPin, digitalRead(buttonPin) == LOW ? HIGH : LOW);\n}\n"
+  },
+  "behaviour": "The green LED is lit only while the button is held down.",
+  "assumptions": ["A standard 4-leg 6 mm tactile button."]
+}
