@@ -273,5 +273,21 @@ class ApiTests(unittest.TestCase):
         self.assertFalse(r.get_json()["state"]["fast"])
 
 
+@unittest.skipIf(cv2 is None, "numpy, opencv or flask not installed")
+class DemoTests(unittest.TestCase):
+    def test_fastdemo_runs(self):
+        from contextlib import redirect_stdout
+
+        from jarvis_loop import fastdemo
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(fastdemo.main([]), 0)
+        text = buf.getvalue()
+        self.assertIn("Move the resistor leg one hole left, to c5.", text)
+        self.assertIn("Move the LED one hole left, to d5 and d6.", text)
+        self.assertIn("Step 4 of 6", text)
+
+
 if __name__ == "__main__":
     unittest.main()
