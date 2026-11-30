@@ -69,13 +69,15 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
              commands: "Optional[queue.Queue[str]]" = None,
              snapshot: Optional[Callable[[Any], str]] = None,
              lost: Callable[[], bool] = lambda: False,
-             speech: "Optional[queue.Queue[str]]" = None) -> LoopEngine:
+             speech: "Optional[queue.Queue[str]]" = None,
+             answers: "Optional[queue.Queue]" = None) -> LoopEngine:
     """Feed frames, typed commands and transcribed speech to the engine until the build is done,
     'q' is typed, or the frames end.
 
     ``speech`` holds what the microphone heard. It is never read as a command, so saying
-    "q" does not quit. Both queues are filled by other threads and emptied here, which
-    keeps every engine call on this thread.
+    "q" does not quit. ``answers`` holds the vision model's background answers
+    (``background.queue_runner``). The queues are filled by other threads and emptied here,
+    which keeps every engine call on this thread.
     """
     t, frame = 0.0, None
     engine.start(t)
@@ -93,6 +95,9 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
                 engine.on_speech(line, t)
         while speech is not None and not speech.empty():
             engine.on_speech(speech.get_nowait(), t)
+        while answers is not None and not answers.empty():
+            job, verdict, error = answers.get_nowait()
+            engine.on_judgement(job, verdict, error, t)
         engine.on_frame(frame, t)
         engine.tick(t)
         if engine.finished:
@@ -282,11 +287,13 @@ def plan_from_task(text: str) -> Any:
 
 
 def make_judge(model: Optional[str] = None) -> Any:
-    """The vision model that judges plan steps. Raises RuntimeError without an API key."""
-    from .plan import GeminiStepJudge
+    """The vision model that judges plan steps: JARVIS_JUDGE_PROVIDER (ollama, openai or gemini;
+    default the main model's provider), JARVIS_JUDGE_CROP=1 to judge the labelled crop.
+    Raises RuntimeError without an API key (Ollama needs none)."""
+    from .providers import make_step_judge
 
     _load_env()
-    return GeminiStepJudge(model=model)
+    return make_step_judge(model)
 
 
 def make_fast(args: argparse.Namespace, plan: Any) -> Any:
@@ -315,8 +322,11 @@ def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
     outputs = [ConsoleOutput(verbose=args.verbose)]
     if args.log:
         outputs.append(JsonlLog(args.log))
+    from .background import queue_runner
+
+    runner, answers = queue_runner()     # the model looks on a worker; frames keep flowing meanwhile
     pipeline = PlanPipeline(plan, judge, gate=FrameGate(still_frames=args.still_frames),
-                            min_interval=args.check_every, fast=fast)
+                            min_interval=args.check_every, fast=fast, runner=runner)
     engine = LoopEngine(pipeline, advisor, outputs=outputs, idle_after=args.idle_after,
                         intro=plan_intro(plan), finished_text="Task complete. Nice work!")
     shots = Path(args.snapshots)
@@ -333,7 +343,8 @@ def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
     advice = f"advice from {advisor.name}" if advisor is not None else "rule-based advice"
     print(f"Task: {plan.title} ({len(plan.steps)} steps; steps judged by {judge.name}; {advice}).\n"
           f"{talk}, 'n' when a step is done but JARVIS has not noticed, 'c' for a snapshot, 'q' to quit.\n")
-    run_live(engine, source.frames(), _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech)
+    run_live(engine, source.frames(), _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech,
+             answers=answers)
     return 0
 
 

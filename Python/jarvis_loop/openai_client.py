@@ -66,6 +66,7 @@ class OpenAIClient:
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         self.retries, self.backoff, self._sleep = retries, backoff, sleep
         self._transport = transport or (lambda url, headers, body: _http_post(url, headers, body, timeout))
+        self.last_usage: Dict[str, int] = {}    # tokens of the last call
 
     def _chat(self, content: Any) -> str:
         if not self.api_key:
@@ -82,6 +83,10 @@ class OpenAIClient:
                 if not exc.retryable or attempt == self.retries:
                     raise
                 self._sleep(self.backoff * (2 ** attempt))
+        usage = reply.get("usage") if isinstance(reply, dict) else None
+        if isinstance(usage, dict):
+            self.last_usage = {"input_tokens": int(usage.get("prompt_tokens") or 0),
+                               "output_tokens": int(usage.get("completion_tokens") or 0)}
         try:
             text = reply["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):

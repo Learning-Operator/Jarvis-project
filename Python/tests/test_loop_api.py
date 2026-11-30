@@ -59,6 +59,7 @@ class LoopApiTests(unittest.TestCase):
             mock.patch.object(api, "judge_factory", lambda: self.judge),
             mock.patch.object(api, "advisor_factory", lambda: Advisor()),
             mock.patch.object(api, "clock", lambda: self.now[0]),
+            mock.patch.object(api, "background_judging", False),   # judged inside the request
             mock.patch.dict(api._sessions, {}, clear=True),
         ]
         for p in patches:

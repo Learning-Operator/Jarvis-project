@@ -214,12 +214,21 @@ class GeminiStepJudge:
         self.client = client
         self.use_crop = use_crop
         self.name = str(getattr(client, "model", None) or model or "gemini")
+        self.last_usage: Dict[str, int] = {}    # tokens of the last call, when the service reports them
 
     def _ask(self, image: bytes, mime: str, prompt: str) -> str:
-        if hasattr(self.client, "ask_about_image"):
-            return self.client.ask_about_image(image, mime, prompt)
-        from jarvis_vision.gemini import build_request, extract_text  # clients without the method yet
-        return extract_text(self.client._post(build_request(image, mime, prompt)))
+        from jarvis_vision.gemini import GeminiRecognizer, build_request, extract_text
+
+        if isinstance(self.client, GeminiRecognizer) or not hasattr(self.client, "ask_about_image"):
+            # the same request ask_about_image sends, kept raw to read the token counts
+            raw = self.client._post(build_request(image, mime, prompt))
+            meta = (raw.get("usageMetadata") or {}) if isinstance(raw, dict) else {}
+            self.last_usage = {"input_tokens": int(meta.get("promptTokenCount") or 0),
+                               "output_tokens": int(meta.get("candidatesTokenCount") or 0)}
+            return extract_text(raw)
+        text = self.client.ask_about_image(image, mime, prompt)
+        self.last_usage = dict(getattr(self.client, "last_usage", None) or {})
+        return text
 
     def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: bool = False) -> Dict[str, Any]:
         """``crop``: the frame is the labelled crop of what changed, not the whole workspace."""
