@@ -184,7 +184,8 @@ def encode_frame(frame: Any, max_side: int = 1024) -> Tuple[bytes, str]:
 
 
 class GeminiStepJudge:
-    """Asks Gemini whether the photo shows the step done. Needs GEMINI_API_KEY."""
+    """Asks the main model (Gemini, or OpenAI when that is the configured provider) whether the
+    photo shows the step done. Needs GEMINI_API_KEY or OPENAI_API_KEY."""
 
     def __init__(self, client: Any = None, model: Optional[str] = None, timeout: float = 30.0) -> None:
         """``client``: a ``GeminiRecognizer`` (or anything with ``ask_about_image(image, mime, prompt)``).

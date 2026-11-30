@@ -2,7 +2,9 @@
 
 The main model is Gemini (``GEMINI_MODEL``, default gemini-3.8-flash), called through
 the same client the vision side uses (``gemini.GeminiRecognizer``), so there is one
-API key (``GEMINI_API_KEY``) and one place that talks to the API.
+API key (``GEMINI_API_KEY``) and one place that talks to the API. With only an OpenAI key
+(``OPENAI_API_KEY``), or JARVIS_MAIN_PROVIDER=openai, OpenAI is used instead
+(``openai_client.OpenAIClient``, ``OPENAI_MODEL``).
 
 The module receives:
 
@@ -21,6 +23,7 @@ The live loop uses this through ``jarvis_loop.model.GeminiAdvisor``.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from enum import Enum
@@ -182,13 +185,37 @@ def parse_feedback(reply: str) -> str:
     return data.strip() if isinstance(data, str) else text
 
 
-def make_client(model: Optional[str] = None, timeout: float = 20.0, retries: int = 1) -> GeminiRecognizer:
-    """A Gemini client tuned for conversation: a short timeout and few retries, so a slow
-    model delays the user by seconds, not minutes. Raises RuntimeError without an API key."""
+def main_provider() -> str:
+    """Which service is the main model: "gemini" or "openai".
+
+    JARVIS_MAIN_PROVIDER decides if set. Otherwise Gemini when it has a key, OpenAI when only
+    OpenAI has one, and Gemini (the project's default) when neither does.
+    """
+    chosen = (os.environ.get("JARVIS_MAIN_PROVIDER") or "").strip().lower()
+    if chosen:
+        if chosen not in ("gemini", "openai"):
+            raise RuntimeError(f"unknown JARVIS_MAIN_PROVIDER {chosen!r}; use 'gemini' or 'openai'")
+        return chosen
+    has_gemini = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    return "openai" if os.environ.get("OPENAI_API_KEY") and not has_gemini else "gemini"
+
+
+def make_client(model: Optional[str] = None, timeout: float = 20.0, retries: int = 1) -> Any:
+    """The main-model client (Gemini, or OpenAI: see ``main_provider``), tuned for conversation:
+    a short timeout and few retries, so a slow model delays the user by seconds, not minutes.
+    It has ``complete(prompt, temperature)``, ``ask_about_image(image, mime, prompt)`` where the
+    service supports it, and ``model``. Raises RuntimeError without an API key."""
+    if main_provider() == "openai":
+        from .openai_client import OpenAIClient
+
+        client: Any = OpenAIClient(model=model, timeout=timeout, retries=retries)
+        if not client.api_key:
+            raise RuntimeError("OPENAI_API_KEY environment variable is not set.")
+        return client
     client = GeminiRecognizer(model=model, retries=retries, backoff=1.0,
                               transport=lambda url, headers, body: _http_post(url, headers, body, timeout))
     if not client.api_key:
-        raise RuntimeError("GEMINI_API_KEY environment variable is not set.")
+        raise RuntimeError("no API key for the main model: set GEMINI_API_KEY, or OPENAI_API_KEY to use OpenAI.")
     return client
 
 
