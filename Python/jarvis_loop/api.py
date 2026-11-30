@@ -10,9 +10,12 @@ The page creates one, then keeps sending what it sees and hears; every answer ca
 the loop produced (what JARVIS says), in the same shape the console and the JSON-lines log use.
 
 GET    /api/loop/status                    {"ready": bool, "message": str}   can a session be started?
-POST   /api/loop/sessions                  {"plan": {...TaskInstructions...}}
+POST   /api/loop/sessions                  {"plan": {...TaskInstructions...}, "board": {...}?}
            201: {"id", "state", "events"}  the events are the intro and step 1
-           400 not a usable plan, 503 no GEMINI_API_KEY (the vision model judges every step)
+           400 not a usable plan or board, 503 no GEMINI_API_KEY (the vision model judges every step)
+           optional "board": {"corners": [[x, y] x4], "image_size": [w, h], "board": "breadboard_half"}
+           (image positions of holes a1, aN, jN, j1; see jarvis_loop.board). With a breadboard plan
+           (made by jarvis_circuit) this turns on the fast hole-level board check.
 POST   /api/loop/sessions/<id>/frame       multipart "frame" (a JPEG or PNG from the camera);
                                            "check"=1 makes JARVIS look now instead of waiting
                                            for the table to settle
@@ -25,9 +28,14 @@ DELETE /api/loop/sessions/<id>
 
 Each of the POSTs on a session answers {"events": [...], "state": {...}}.
 state:  {"id", "title", "step", "total", "finished", "judge", "advisor", "looks",
-         "seen": what the vision model last saw, "seen_status": its verdict}
-event:  {"seq", "kind", "t", "step", "text", "status", "trigger", "source", "detail", "timings_ms"}
+         "seen": what the vision model last saw, "seen_status": its verdict,
+         "fast": the board check is on, "correction": the current hole-level fix or null}
+event:  {"seq", "kind", "t", "step", "text", "status", "trigger", "source", "detail", "timings_ms",
+         "correction"}
         kind is note | step | status | advice | user | finished | warning.
+        A board-check mistake is an "advice" event (trigger "vision", source "board check") whose text
+        is the fix to say, plus "correction": {"part", "pin", "seen_at", "should_be", "say",
+        "box": [x0, y0, x1, y1] in the frame's pixels, "confidence"}.
 
 Sessions live in this process's memory: at most MAX_SESSIONS, dropped after SESSION_TTL
 seconds without a request. One server process only.
@@ -46,6 +54,16 @@ from jarvis_instructions.models import TaskInstructions
 
 from .engine import LoopEngine, LoopEvent
 from .plan import PlanPipeline, plan_intro, usable
+
+
+def _make_fast(plan: TaskInstructions, board: Any) -> Any:
+    """The board check for a breadboard plan, or None. Raises ValueError for a bad board."""
+    if board is None:
+        return None
+    from .board import BoardGrid
+    from .fastcheck import FastChecker
+
+    return FastChecker.for_plan(plan, BoardGrid.from_dict(board))
 
 loop_bp = Blueprint("loop", __name__, url_prefix="/api/loop")
 
@@ -82,17 +100,18 @@ advisor_factory: Callable[[], Any] = _make_advisor
 gate_factory: Callable[[], Any] = _make_gate
 transcribe: Callable[[Any], str] = _transcribe
 clock: Callable[[], float] = time.monotonic
+background_judging = False   # model looks on a worker thread (turned on with the background runner)
 
 
 class Session:
-    def __init__(self, plan: TaskInstructions, judge: Any, advisor: Any, gate: Any) -> None:
+    def __init__(self, plan: TaskInstructions, judge: Any, advisor: Any, gate: Any, fast: Any = None) -> None:
         self.id = uuid.uuid4().hex
         self.plan = plan
         self.judge, self.advisor = judge, advisor
         self.events: List[Dict[str, Any]] = []
         self.lock = threading.Lock()
         self.started = self.touched = clock()
-        self.pipeline = PlanPipeline(plan, judge, gate=gate)
+        self.pipeline = PlanPipeline(plan, judge, gate=gate, fast=fast)
         self.engine = LoopEngine(self.pipeline, advisor, outputs=[self._record], intro=plan_intro(plan),
                                  finished_text="Task complete. Nice work!")
 
@@ -113,6 +132,8 @@ class Session:
             "looks": self.pipeline.checks,
             "seen": last.seen if last is not None else "",
             "seen_status": last.status.value if last is not None else None,
+            "fast": self.pipeline.fast is not None,
+            "correction": last.correction if last is not None and last.status.value == "incorrect" else None,
         }
 
 
@@ -169,6 +190,10 @@ def create_session():
     except ValueError as exc:  # InstructionFormatError is one
         return _error(f"not a usable plan: {exc}", 400)
     try:
+        fast = _make_fast(plan, payload.get("board"))
+    except (ValueError, TypeError) as exc:
+        return _error(f"not a usable board: {exc}", 400)
+    try:
         judge = judge_factory()
     except RuntimeError as exc:
         return _error(f"the vision model is not available: {exc}", 503)
@@ -176,7 +201,7 @@ def create_session():
         advisor = advisor_factory() if payload.get("advisor", True) else None
     except RuntimeError:
         advisor = None  # the rules word the advice instead
-    session = Session(plan, judge, advisor, gate_factory())
+    session = Session(plan, judge, advisor, gate_factory(), fast)
     with session.lock:
         session.engine.start(0.0)
         _store(session)

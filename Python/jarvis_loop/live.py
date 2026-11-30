@@ -171,6 +171,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.plan:
             plan = load_plan(args.plan)
         if plan is not None:
+            fast = make_fast(args, plan)
             judge = make_judge(args.model)
             advisor = make_advisor(args.model) if args.gemini else None
             source = FrameSource(args.video if args.video else args.camera)
@@ -178,7 +179,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Could not start: {exc}", file=sys.stderr)
         return 2
     if plan is not None:
-        return _with_microphone(args, source, lambda speech: _run_plan(args, plan, judge, source, advisor, speech))
+        return _with_microphone(args, source,
+                                lambda speech: _run_plan(args, plan, judge, source, advisor, speech, fast))
 
     try:
         build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
@@ -287,8 +289,23 @@ def make_judge(model: Optional[str] = None) -> Any:
     return GeminiStepJudge(model=model)
 
 
+def make_fast(args: argparse.Namespace, plan: Any) -> Any:
+    """The fast board check when a board was given and the plan is a breadboard circuit, else None."""
+    meta_circuit = (getattr(plan, "meta", None) or {}).get("circuit") or {}
+    grid = load_board(args, meta_circuit.get("board") if isinstance(meta_circuit, dict) else None)
+    if grid is None:
+        return None
+    from .fastcheck import FastChecker
+
+    fast = FastChecker.for_plan(plan, grid)
+    if fast is None:
+        print("Warning: --board given, but this plan has no breadboard circuit; the board check is off.",
+              file=sys.stderr)
+    return fast
+
+
 def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
-              advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None) -> int:
+              advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None, fast: Any = None) -> int:
     import cv2
 
     from jarvis_vision.preprocess import FrameGate
@@ -299,7 +316,7 @@ def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
     if args.log:
         outputs.append(JsonlLog(args.log))
     pipeline = PlanPipeline(plan, judge, gate=FrameGate(still_frames=args.still_frames),
-                            min_interval=args.check_every)
+                            min_interval=args.check_every, fast=fast)
     engine = LoopEngine(pipeline, advisor, outputs=outputs, idle_after=args.idle_after,
                         intro=plan_intro(plan), finished_text="Task complete. Nice work!")
     shots = Path(args.snapshots)

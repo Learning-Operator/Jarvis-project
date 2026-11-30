@@ -123,7 +123,7 @@ class LoopTests(unittest.TestCase):
 
     def test_step_is_judged_and_advice_is_worded_through_openai(self):
         judge_reply = json.dumps({"state": "mistake", "confidence": 0.9, "seen": "A sheet folded across.",
-                                  "problem": "Folded across the width", "fix": "Unfold and fold lengthwise."})
+                                  "problem": "Folded across the width", "fix": None})   # no fix: the advisor words it
         transport = Recorder(reply(judge_reply), reply('{"feedback": "Unfold it and fold the long way."}'))
         client = OpenAIClient(api_key="k", model="vision-model", transport=transport)
         plan = load_plan(str(PLAN))

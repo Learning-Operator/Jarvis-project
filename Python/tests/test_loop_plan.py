@@ -264,14 +264,27 @@ class EngineTests(unittest.TestCase):
                 return json.dumps({"feedback": "Unfold it and fold the long way."})
 
         h = Harness(advisor=GeminiAdvisor(client=Client()))
-        advice = h.show(MISTAKE)[1]
+        advice = h.show({**MISTAKE, "fix": None})[1]     # no fix from the judge: the advisor words one
         self.assertEqual((advice.text, advice.source), ("Unfold it and fold the long way.", "gemini-test"))
         prompt = Client.prompts[-1]
         self.assertIn("Task: Fold a classic paper airplane", prompt)
         self.assertIn("the camera should see: " + h.plan.steps[0].expected_result, prompt)
         self.assertIn("- Mistake: The fold is across the width", prompt)
-        self.assertIn("- Suggested fix: Unfold it and fold lengthwise.", prompt)
         self.assertNotIn("No mistakes detected", prompt)
+
+    def test_a_mistake_with_its_fix_is_spoken_without_the_advisor(self):
+        class Client:
+            model = "gemini-test"
+            calls = 0
+
+            def complete(self, prompt, temperature=0.8):
+                Client.calls += 1
+                return json.dumps({"feedback": "never used"})
+
+        h = Harness(advisor=GeminiAdvisor(client=Client()))
+        advice = h.show(MISTAKE)[1]
+        self.assertEqual(advice.text, "The fold is across the width. Unfold it and fold lengthwise.")
+        self.assertEqual((advice.trigger, Client.calls), ("vision", 0))
 
 
 class GeminiJudgeTests(unittest.TestCase):

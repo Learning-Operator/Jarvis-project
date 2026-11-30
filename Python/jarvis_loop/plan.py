@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Tuple
@@ -56,10 +57,18 @@ class StepJudgement(VerificationResult):
     problem: Optional[str] = None   # what is wrong (status INCORRECT)
     fix: Optional[str] = None       # the next thing to do about it
     method: str = "model judgement from one photo, not a measurement"
+    say: Optional[str] = None       # a fix to speak as is (the board check's hole-level correction)
+    correction: Optional[Dict[str, Any]] = None   # {part, pin, seen_at, should_be, say, box, confidence}
+    source: Optional[str] = None    # who decided: "board check" or the judge's name
+    timings_ms: Dict[str, float] = field(default_factory=dict)
+    observed: Dict[str, Dict[str, str]] = field(default_factory=dict)   # board check: item -> end -> hole
 
     def to_dict(self) -> Dict[str, Any]:
-        return {**super().to_dict(), "seen": self.seen, "problem": self.problem, "fix": self.fix,
-                "method": self.method}
+        out = {**super().to_dict(), "seen": self.seen, "problem": self.problem, "fix": self.fix,
+               "method": self.method}
+        if self.correction:
+            out["correction"] = self.correction
+        return out
 
 
 class StepJudge(Protocol):
@@ -108,12 +117,18 @@ def plan_intro(plan: TaskInstructions) -> List[str]:
 
 # ----------------------------------------------------------------- the judge
 
-def judge_prompt(plan: TaskInstructions, step: int) -> str:
+CROP_NOTE = ("The photo is a top-down crop of a breadboard around what just changed. Every hole is labelled"
+             " with its name (rows a-j, columns by number; t+/t-/b+/b- are the power rails); holes circled"
+             " in yellow are where the camera thinks the new legs or wire ends are. Use the labels for positions.")
+
+
+def judge_prompt(plan: TaskInstructions, step: int, crop: bool = False) -> str:
     this = next(s for s in plan.steps if s.index == step)
     done = [f"{s.index}. {s.instruction}" for s in plan.steps if s.index < step]
     nxt = next((s for s in plan.steps if s.index == step + 1), None)
     lines = [
         "You are checking someone's progress on a hands-on task from one photo of their workspace.",
+        *([CROP_NOTE] if crop else []),
         f"Task: {plan.title}",
         f"Goal: {plan.goal}",
         "Steps already finished:" if done else "No steps are finished yet.",
@@ -206,9 +221,10 @@ class GeminiStepJudge:
         from jarvis_vision.gemini import build_request, extract_text  # clients without the method yet
         return extract_text(self.client._post(build_request(image, mime, prompt)))
 
-    def judge(self, frame: Any, plan: TaskInstructions, step: int) -> Dict[str, Any]:
+    def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: bool = False) -> Dict[str, Any]:
+        """``crop``: the frame is the labelled crop of what changed, not the whole workspace."""
         image, mime = encode_frame(frame)
-        return parse_judgement(self._ask(image, mime, judge_prompt(plan, step)))
+        return parse_judgement(self._ask(image, mime, judge_prompt(plan, step, crop)))
 
 
 # -------------------------------------------------------------- the pipeline
@@ -222,10 +238,24 @@ class PlanPipeline:
     Without a gate every frame is a candidate, limited only by ``min_interval``.
 
     ``min_confidence``: judgements the model is less sure of than this are treated as unclear.
+
+    ``fast``: optional ``fastcheck.FastChecker`` (breadboard plans with a mapped board). On every
+    settle it compares the board with the last look and the step's planned holes in a few ms. A
+    confident verdict is published at once, with a spoken ``say`` for mistakes; a change it cannot
+    explain goes to the model judge as before (on the labelled crop when the judge has ``use_crop``).
+    When nothing changed on the board, the model is not asked. ``min_interval`` limits model calls only.
+
+    ``runner``: optional ``background.JudgeRunner``. With it, model calls never block ``process``:
+    the job runs on a worker and its answer comes back through ``LoopEngine.on_judgement`` (which
+    calls ``accept``). The model then also checks the board check's verdicts after the fact
+    (``confirm_with_model``) and can overrule a fast "mistake" when it is at least
+    ``overrule_confidence`` sure the step is done.
     """
 
     def __init__(self, plan: TaskInstructions, judge: StepJudge, gate: Any = None,
-                 min_interval: float = 4.0, min_confidence: float = 0.6, start_step: int = 1) -> None:
+                 min_interval: float = 4.0, min_confidence: float = 0.6, start_step: int = 1,
+                 fast: Any = None, runner: Any = None, confirm_with_model: bool = True,
+                 overrule_confidence: float = 0.8, clock: Any = time.perf_counter) -> None:
         self.plan = usable(plan)
         self.build = build_from_plan(plan)
         self.judge = judge
@@ -234,13 +264,25 @@ class PlanPipeline:
         self.min_confidence = min_confidence
         self.step = start_step
         self.finished = False
+        self.fast = fast
+        self.runner = runner
+        self.confirm_with_model = confirm_with_model
+        self.overrule_confidence = overrule_confidence
+        self.clock = clock
         self.last_judgement: Optional[StepJudgement] = None  # the latest one, including unclear ones
+        self.last_fast: Any = None                  # the board check's latest outcome
+        self.last_confirmation: Optional[Dict[str, Any]] = None   # the model's view of the last fast verdict
         self._wanted = gate is None     # a settled frame is waiting to be judged
         self._last_check: Optional[float] = None
         self._last_status: Optional[Status] = None
         self._last_problem: Optional[str] = None
         self._forced = False
+        self._settle_id = 0
+        self._last_fast_settle = -1     # settle of the latest published fast verdict
+        self._pending = False           # a "judge" job is out
+        self._confirm_pending = False
         self.checks = 0                 # how many times the judge has been asked
+        self.fast_checks = 0            # how many board checks gave a verdict
 
     def request_check(self) -> None:
         """Judge the next frame whatever the gate and the interval say (the user asked JARVIS to look)."""
@@ -251,21 +293,99 @@ class PlanPipeline:
         the step is done, a mistake is seen, or the state changed."""
         if self.finished:
             return None
+        settled = False
         if self.gate is not None:
             if self.gate.update(frame):
-                self._wanted = True
+                self._wanted = settled = True
             elif self.gate.last_motion > self.gate.motion_threshold:
                 self._wanted = False    # things are moving again: wait for the next settle
+        started = self.clock()
+        crop, fast_timings = None, {}
+        if self.fast is not None and (settled or self._forced or self.gate is None):
+            self._settle_id += 1
+            out = self.fast.check(frame, self.step, self.clock)
+            self.last_fast, fast_timings = out, dict(out.timings_ms)
+            if out.decision is not None and out.confidence >= self.min_confidence:
+                self._forced = False
+                self._wanted = self.gate is None
+                self.fast_checks += 1
+                self._last_fast_settle = self._settle_id
+                step = self.step
+                published = self._publish(self._fast_result(out, timestamp, started))
+                if published is not None and out.decision in ("mistake", "done"):
+                    self._confirm(frame, out, step, timestamp, started, published.status)
+                return published
+            if out.nothing_changed and not self._forced:
+                self._wanted = self.gate is None
+                return None
+            if out.change is not None:
+                crop = out.change.crop
         if not self._forced:
             if not self._wanted:
                 return None
             if self._last_check is not None and timestamp - self._last_check < self.min_interval:
                 return None
+            if self._pending:
+                return None             # the model is still looking at an earlier settle
         self._forced = False
         self._wanted = self.gate is None
         self._last_check = timestamp
         self.checks += 1
-        return self._publish(self._to_result(self.judge.judge(frame, self.plan, self.step), timestamp))
+        look = self._look(frame, crop, self.step)
+        if self.runner is not None:
+            from .background import Job
+
+            self._pending = True
+            self.runner.submit(Job("judge", self.step, self._settle_id, timestamp, started, look))
+            return None
+        t0 = self.clock()
+        result = self._to_result(look(), timestamp)
+        result.timings_ms = {**fast_timings, "model": _ms(self.clock() - t0)}
+        return self._publish(result)
+
+    def _look(self, frame: Any, crop: Any, step: int) -> Any:
+        """The model call to make, as a function of nothing (so it can run on another thread)."""
+        judge, plan = self.judge, self.plan
+        if crop is not None and getattr(judge, "use_crop", False):
+            return lambda: judge.judge(crop, plan, step, crop=True)
+        return lambda: judge.judge(frame, plan, step)
+
+    def _confirm(self, frame: Any, out: Any, step: int, timestamp: float, started: float, status: Status) -> None:
+        """Let the model check a board-check verdict after it was already spoken (background only)."""
+        if self.runner is None or not self.confirm_with_model or self._confirm_pending:
+            return
+        from .background import Job
+
+        crop = out.change.crop if out.change is not None else None
+        self._confirm_pending = True
+        self.runner.submit(Job("confirm", step, self._settle_id, timestamp, started,
+                               self._look(frame, crop, step), fast_status=status.value))
+
+    def accept(self, job: Any, verdict: Optional[Dict[str, Any]], timestamp: float) -> Optional[StepJudgement]:
+        """A model answer that ran in the background. Returns a judgement when it is news."""
+        if job.kind == "judge":
+            self._pending = False
+        else:
+            self._confirm_pending = False
+        if verdict is None:
+            return None
+        if job.kind == "confirm":
+            agrees = {"incorrect": "mistake", "correct": "done"}.get(job.fast_status) == verdict.get("state")
+            self.last_confirmation = {"step": job.step, "fast": job.fast_status, "model": verdict.get("state"),
+                                      "confidence": verdict.get("confidence"), "agrees": agrees,
+                                      "seen": verdict.get("seen"), "model_ms": job.model_ms}
+            overrule = (job.fast_status == Status.INCORRECT.value and verdict.get("state") == "done"
+                        and float(verdict.get("confidence") or 0) >= self.overrule_confidence)
+            if not overrule or self.finished or job.step != self.step:
+                return None
+            result = self._to_result(verdict, timestamp)
+            result.method = "model overruled the board check"
+        else:
+            if self.finished or job.step != self.step or job.settle_id < self._last_fast_settle:
+                return None             # stale: the step moved on, or the board check answered a later settle
+            result = self._to_result(verdict, timestamp)
+        result.timings_ms = {"model": job.model_ms, "settle_to_answer": _ms(self.clock() - job.settled_at)}
+        return self._publish(result)
 
     def confirm(self, timestamp: float) -> Optional[StepJudgement]:
         """The user says the step is done: move on without asking the model."""
@@ -274,6 +394,19 @@ class PlanPipeline:
         return self._publish(StepJudgement(
             build_id=self.build.build_id, step=self.step, status=Status.CORRECT, confidence=1.0,
             timestamp=timestamp, domain=PLAN_DOMAIN, seen="You said this step is done.", method="confirmed by the user"))
+
+    def _fast_result(self, out: Any, timestamp: float, started: float) -> StepJudgement:
+        status = {"done": Status.CORRECT, "mistake": Status.INCORRECT}.get(out.decision, Status.IN_PROGRESS)
+        correction = out.correction if status == Status.INCORRECT else None
+        say = correction["say"] if correction else None
+        result = StepJudgement(
+            build_id=self.build.build_id, step=self.step, status=status, confidence=out.confidence,
+            timestamp=timestamp, domain=PLAN_DOMAIN, seen=out.seen or out.reason,
+            problem=out.problem if correction else None, fix=say,
+            method="board check: changed holes compared with the plan's nets", say=say,
+            correction=correction, source="board check", observed=dict(out.observed))
+        result.timings_ms = {**out.timings_ms, "settle_to_verdict": _ms(self.clock() - started)}
+        return result
 
     def _to_result(self, verdict: Dict[str, Any], timestamp: float) -> StepJudgement:
         state, confidence = verdict.get("state"), float(verdict.get("confidence") or 0.0)
@@ -288,7 +421,8 @@ class PlanPipeline:
             build_id=self.build.build_id, step=self.step, status=status, confidence=confidence,
             timestamp=timestamp, reason=reason, domain=PLAN_DOMAIN, seen=verdict.get("seen") or "",
             problem=verdict.get("problem") if status == Status.INCORRECT else None,
-            fix=verdict.get("fix") if status == Status.INCORRECT else None)
+            fix=verdict.get("fix") if status == Status.INCORRECT else None,
+            source=str(getattr(self.judge, "name", "") or "") or None)
 
     def _publish(self, result: StepJudgement) -> Optional[StepJudgement]:
         self.last_judgement = result
@@ -303,6 +437,8 @@ class PlanPipeline:
         self._last_status, self._last_problem = result.status, result.problem
         if result.status == Status.CORRECT:
             self._last_status = None
+            if self.fast is not None:
+                self.fast.step_done(result.step, result.observed)
             if self.step >= len(self.build.steps):
                 self.finished = True
             else:
@@ -310,12 +446,16 @@ class PlanPipeline:
         return result
 
 
+def _ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
+
+
 class ScriptedJudge:
     """For demos and tests: each 'frame' already is the verdict."""
 
     name = "scripted"
 
-    def judge(self, frame: Any, plan: TaskInstructions, step: int) -> Dict[str, Any]:
+    def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: bool = False) -> Dict[str, Any]:
         return dict(frame)
 
 
