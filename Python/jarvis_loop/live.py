@@ -17,6 +17,9 @@
 --gemini   advice comes from the main model (needs GEMINI_API_KEY, in the environment or a .env file);
            without it, or whenever the model fails, the rule-based advice is used.
 --mic      what you say is transcribed (Whisper tiny) and sent to JARVIS; needs sounddevice and faster-whisper.
+--board-corners "x,y x,y x,y x,y"   breadboard plans: image positions of holes a1, aN, jN, j1 (N = last column);
+           turns on fast hole-level corrections (see docs/loop/README.md). --board-type picks the board
+           (default: the circuit's, else breadboard_half); --save-board FILE keeps it; --board FILE reuses it.
 
 Without --calibration, the four printed markers are looked for in the first frames
 (make the sheet with: python -m jarvis_vision.preprocess sheet sheet.png --studs-x 16 --studs-y 16).
@@ -150,6 +153,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--pause", type=float, default=1.5, help="seconds of silence that end a spoken sentence")
     ap.add_argument("--silence-threshold", type=float, default=20.0,
                     help="microphone loudness below this counts as silence; raise it in a noisy room")
+    ap.add_argument("--board-corners", help='breadboard: image x,y of holes a1, aN, jN, j1, e.g. "102,88 530,80 538,300 98,310"')
+    ap.add_argument("--board", dest="board_file", help="breadboard: a board JSON saved with --save-board")
+    ap.add_argument("--board-type", help="breadboard_half (default), breadboard_full or breadboard_mini")
+    ap.add_argument("--save-board", help="write the board corners to this JSON file, to reuse with --board")
     args = ap.parse_args(argv)
 
     if sum(bool(x) for x in (args.build, args.plan, args.task)) != 1:
@@ -212,6 +219,24 @@ def _with_microphone(args: argparse.Namespace, source: Any, run: Callable[["queu
         source.close()  # also when calibration fails or the user quits
         if mic is not None:
             mic.stop()
+
+
+def load_board(args: argparse.Namespace, default_type: Optional[str] = None) -> Any:
+    """The breadboard grid from --board-corners or --board, or None. Saves it with --save-board.
+    Raises ValueError for bad corners or an unknown board type."""
+    from .board import BoardGrid, parse_corners
+
+    if getattr(args, "board_file", None):
+        grid = BoardGrid.load(args.board_file)
+    elif getattr(args, "board_corners", None):
+        grid = BoardGrid.from_corners(parse_corners(args.board_corners),
+                                      args.board_type or default_type or "breadboard_half")
+    else:
+        return None
+    if getattr(args, "save_board", None):
+        grid.save(args.save_board)
+        print(f"Saved the board corners to {args.save_board}")
+    return grid
 
 
 def _load_env() -> None:
