@@ -187,13 +187,17 @@ class GeminiStepJudge:
     """Asks the main model (Gemini, or OpenAI when that is the configured provider) whether the
     photo shows the step done. Needs GEMINI_API_KEY or OPENAI_API_KEY."""
 
-    def __init__(self, client: Any = None, model: Optional[str] = None, timeout: float = 30.0) -> None:
-        """``client``: a ``GeminiRecognizer`` (or anything with ``ask_about_image(image, mime, prompt)``).
-        Raises RuntimeError if there is no API key."""
+    def __init__(self, client: Any = None, model: Optional[str] = None, timeout: float = 30.0,
+                 use_crop: bool = False) -> None:
+        """``client``: a ``GeminiRecognizer`` or ``OpenAIClient`` (anything with
+        ``ask_about_image(image, mime, prompt)``); by default the main model (``providers.make_client``).
+        ``use_crop``: when the pipeline has a labelled crop of what changed, judge that instead of
+        the whole frame. Raises RuntimeError if there is no API key."""
         if client is None:
-            from jarvis_vision.llm_guidance import make_client
+            from .providers import make_client
             client = make_client(model, timeout=timeout)
         self.client = client
+        self.use_crop = use_crop
         self.name = str(getattr(client, "model", None) or model or "gemini")
 
     def _ask(self, image: bytes, mime: str, prompt: str) -> str:

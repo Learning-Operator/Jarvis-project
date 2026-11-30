@@ -11,7 +11,7 @@ Standard library only. Settings (environment or .env):
     OPENAI_MODEL       default gpt-4o-mini; must be a model that accepts images
     OPENAI_BASE_URL    default https://api.openai.com/v1 (OpenRouter and similar also work)
 
-Chosen by ``llm_guidance.make_client`` when JARVIS_MAIN_PROVIDER=openai, or when there is an
+Chosen by ``jarvis_loop.providers.make_client`` when JARVIS_MAIN_PROVIDER=openai, or when there is an
 OpenAI key and no Gemini key.
 """
 from __future__ import annotations

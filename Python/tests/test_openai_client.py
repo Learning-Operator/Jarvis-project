@@ -9,8 +9,9 @@ from unittest import mock
 from jarvis_loop import LoopEngine
 from jarvis_loop.model import GeminiAdvisor
 from jarvis_loop.plan import GeminiStepJudge, PlanPipeline, load_plan
-from jarvis_vision.llm_guidance import main_provider, make_client, query_llm
-from jarvis_vision.openai_client import OpenAIClient, OpenAIError
+from jarvis_loop.openai_client import OpenAIClient, OpenAIError
+from jarvis_loop.providers import main_provider, make_client
+from jarvis_vision.llm_guidance import query_llm
 
 PLAN = Path(__file__).resolve().parent.parent / "examples" / "instructions" / "paper_airplane.json"
 
