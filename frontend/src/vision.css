@@ -277,3 +277,6 @@ body {
 .vp-option { grid-template-columns: 260px 1fr; }
 .vp-option .vp-3d, .vp-option .vp-board { height: 200px; }
 @media (max-width: 640px) { .vp-option { grid-template-columns: 1fr; } .vp-option .vp-3d { height: 220px; } }
+
+.voicebar{display:flex;align-items:center;gap:.6rem;margin:.5rem 0}
+.voicelevel{display:inline-block;height:8px;border-radius:4px;background:currentColor;opacity:.6;transition:width .05s}

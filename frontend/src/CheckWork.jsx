@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { sayCorrection } from "./voice/speaker.js";
 
 // "Check my work": send a photo of the workspace and ask whether this step looks done.
 // The answer is the vision model's judgement from one photo, and the card says so.
 export default function CheckWork({ build, step }) {
   const [state, setState] = useState({ busy: false, error: "", result: null });
+  useEffect(() => { if (state.result?.fix) sayCorrection(state.result.fix); }, [state.result]);
 
   async function send(file) {
     if (!file) return;

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import VisionPanel from "./VisionPanel.jsx";
+import VoiceBar from "./VoiceBar.jsx";
 
 export default function App() {
   const [setId, setSetId] = useState("");
@@ -33,6 +34,7 @@ export default function App() {
 
   return (
     <div>
+      <VoiceBar />
       <VisionPanel />
       <div className="vp-shell" style={{ paddingTop: 0 }}>
         <details className="vp-instructions">
