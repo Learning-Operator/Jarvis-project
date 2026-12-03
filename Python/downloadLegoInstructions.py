@@ -22,12 +22,16 @@ def normalize_set_id(set_id: str) -> str:
 
 
 def find_instruction_urls(set_id: str) -> list[dict]:
-    resp = requests.get(
-        API_URL,
-        params={"apiKey": BRICKSET_KEY, "setNumber": normalize_set_id(set_id)},
-        timeout=15,
-    )
-    resp.raise_for_status()
+    try:
+        resp = requests.get(
+            API_URL,
+            params={"apiKey": BRICKSET_KEY, "setNumber": normalize_set_id(set_id)},
+            timeout=15,
+        )
+        resp.raise_for_status()
+    except requests.RequestException:
+        # The exception text contains the request URL, which contains the API key.
+        raise RuntimeError("Could not reach Brickset") from None
     data = resp.json()
     if data.get("status") != "success":
         raise RuntimeError(f"Brickset error: {data}")

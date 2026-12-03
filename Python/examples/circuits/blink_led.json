@@ -1,0 +1,25 @@
+{
+  "schema": "jarvis.circuit/1",
+  "id": "blink_led",
+  "name": "Blink an LED with an Arduino Uno",
+  "description": "A red LED on a breadboard, driven by pin 13 of an Arduino Uno through a 220 ohm resistor.",
+  "board": "breadboard_half",
+  "components": [
+    {"id": "U1", "type": "arduino_uno"},
+    {"id": "R1", "type": "resistor", "params": {"resistance": "220"}},
+    {"id": "LED1", "type": "led", "params": {"color": "red"}}
+  ],
+  "nets": [
+    {"name": "LED_DRIVE", "pins": ["U1.D13", "R1.1"]},
+    {"name": "LED_ANODE", "pins": ["R1.2", "LED1.anode"]},
+    {"name": "GND", "pins": ["LED1.cathode", "U1.GND"]}
+  ],
+  "firmware": {
+    "target": "U1",
+    "sketch": "const int ledPin = 13;\n\nvoid setup() {\n  pinMode(ledPin, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(ledPin, HIGH);\n  delay(500);\n  digitalWrite(ledPin, LOW);\n  delay(500);\n}\n"
+  },
+  "behaviour": "The red LED turns on and off once a second.",
+  "tools": [],
+  "safety_notes": [],
+  "assumptions": ["Arduino IDE installed on a computer, with a USB cable for the Uno."]
+}

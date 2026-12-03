@@ -1,0 +1,28 @@
+{
+  "schema": "jarvis.circuit/1",
+  "id": "motor_transistor",
+  "name": "Switch a DC motor with a transistor",
+  "description": "Pin 3 switches a small DC motor through an NPN transistor; a 4xAA pack powers the motor, a diode absorbs its kick-back.",
+  "board": "breadboard_half",
+  "components": [
+    {"id": "U1", "type": "arduino_uno"},
+    {"id": "Q1", "type": "npn_transistor"},
+    {"id": "RB", "type": "resistor", "params": {"resistance": "1k"}},
+    {"id": "D1", "type": "diode"},
+    {"id": "MOT1", "type": "dc_motor"},
+    {"id": "BAT1", "type": "battery_aa_pack"}
+  ],
+  "nets": [
+    {"name": "DRIVE", "pins": ["U1.D3", "RB.1"]},
+    {"name": "BASE", "pins": ["RB.2", "Q1.B"]},
+    {"name": "VMOTOR", "pins": ["BAT1.plus", "MOT1.1", "D1.cathode"]},
+    {"name": "COLLECTOR", "pins": ["MOT1.2", "D1.anode", "Q1.C"]},
+    {"name": "GND", "pins": ["Q1.E", "BAT1.minus", "U1.GND"]}
+  ],
+  "firmware": {
+    "target": "U1",
+    "sketch": "const int motorPin = 3;\n\nvoid setup() {\n  pinMode(motorPin, OUTPUT);\n}\n\nvoid loop() {\n  analogWrite(motorPin, 200);  // run\n  delay(2000);\n  analogWrite(motorPin, 0);    // stop\n  delay(2000);\n}\n"
+  },
+  "behaviour": "The motor runs for two seconds, stops for two seconds, and repeats.",
+  "assumptions": ["A small 3-6 V hobby motor and a PN2222A transistor."]
+}

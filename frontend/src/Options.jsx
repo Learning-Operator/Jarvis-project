@@ -3,9 +3,10 @@ import Viewer from "./Viewer.jsx";
 
 function Card({ option, onChoose }) {
   const fits = option.complete ?? true;
+  const partsOnly = option.build.domain === "anything";
   return (
     <li className="vp-option">
-      <Viewer build={option.build} spin interactive={false} label={`Preview of ${option.name}`} />
+      {!partsOnly && <Viewer build={option.build} spin interactive={false} label={`Preview of ${option.name}`} />}
       <div className="vp-option-body">
         <h3>{option.name}</h3>
         {option.description && <p>{option.description}</p>}
@@ -14,6 +15,12 @@ function Card({ option, onChoose }) {
           <span> · {option.parts} parts · {option.build.steps.length} steps</span>
         </p>
         {option.warnings?.length > 0 && <p className="vp-warn">{option.warnings[0]}</p>}
+        {partsOnly && (
+          <details className="vp-option-parts">
+            <summary>Required parts</summary>
+            <Viewer build={option.build} label={`Parts for ${option.name}`} />
+          </details>
+        )}
         <button type="button" className="vp-pick" onClick={() => onChoose(option.build)}>Build this</button>
       </div>
     </li>

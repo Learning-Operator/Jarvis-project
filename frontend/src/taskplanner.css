@@ -1,0 +1,78 @@
+/* Task planner screen (box 1). Uses the palette defined in vision.css. */
+.vp-home:has(+ .tp-shell) { padding-bottom: 12px; }
+.tp-shell { padding-top: 0; padding-bottom: 8px; }
+.tp-shell h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
+.tp-status { display: flex; align-items: center; gap: 8px; margin: 0 0 18px; color: var(--muted); font-size: .92rem; }
+.tp-light { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+.tp-status.ok .tp-light { background: var(--mint); }
+.tp-status.warn .tp-light { background: var(--amber); }
+.tp-status.off .tp-light { background: var(--coral); }
+
+.tp-shell textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 12px 14px;
+  background: var(--mat); border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--bone); font: inherit; margin: 0;
+}
+.tp-shell textarea:disabled { opacity: .6; }
+.tp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin-top: 14px; }
+.tp-wait { color: var(--muted); font-size: .92rem; }
+
+.tp-examples { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 18px 0 8px; color: var(--muted); font-size: .92rem; }
+.tp-chip {
+  background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px;
+  color: var(--bone); cursor: pointer; font: inherit; font-size: .9rem;
+}
+.tp-chip:hover:not(:disabled) { border-color: var(--amber); }
+.tp-chip:disabled { opacity: .45; cursor: not-allowed; }
+
+.tp-clarify { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); max-width: 80ch; }
+.tp-plan {
+  max-width: 78ch;
+  padding: clamp(16px, 3vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--mat);
+  overflow-wrap: anywhere;
+}
+.tp-plan-header { margin-bottom: 12px; }
+.tp-goal { margin: 6px 0 0; color: var(--muted); }
+.tp-meta { color: var(--muted); font-size: .85rem; margin: 8px 0 0; }
+.tp-safety { background: rgba(242, 184, 75, .12); border-left: 3px solid var(--amber); padding: 10px 16px; border-radius: 0 var(--radius) var(--radius) 0; margin-bottom: 14px; }
+.tp-safety ul, .tp-assume ul, .tp-clarify ul { margin: 6px 0 0; padding-left: 20px; }
+.tp-assume { color: var(--muted); margin-bottom: 14px; }
+.tp-assume summary, .tp-json summary { cursor: pointer; font-family: var(--display); font-weight: 700; color: var(--bone); }
+.tp-materials {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.tp-materials h3 { margin-bottom: 4px; font-size: .9rem; }
+.tp-list { margin: 0; padding-left: 20px; color: var(--muted); }
+.tp-steps { list-style: decimal; padding-left: 2ch; margin: 0; }
+.tp-steps > li { padding: 9px 0 9px 8px; border-top: 1px solid var(--line); }
+.tp-steps > li::marker { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 600; }
+.tp-steps h3 { font-size: 1.05rem; }
+.tp-steps p { margin: 4px 0 0; }
+.tp-step-check, .tp-step-mistakes { color: var(--muted); font-size: .9rem; }
+.tp-step-check strong { color: var(--bone); margin-right: 4px; font-weight: 600; }
+.tp-step-mistakes { margin-top: 6px; }
+.tp-step-mistakes summary { cursor: pointer; }
+.tp-step-mistakes ul { margin: 4px 0 0; padding-left: 20px; }
+.tp-expect b { color: var(--mint); margin-right: 6px; font-weight: 600; }
+.tp-json { border-top: 1px solid var(--line); padding-top: 12px; }
+.tp-json button { margin: 12px 0; }
+.tp-json pre {
+  background: var(--mat-deep); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 14px; overflow: auto; max-height: 420px; font-size: .82rem; margin: 0;
+}
+
+.tp-feedback { display: grid; gap: 10px; margin-bottom: 16px; }
+.tp-feedback:empty { display: none; }
+.tp-feedback :is(.tp-status, .tp-wait) { margin: 0; }
+.tp-example-menu summary { width: fit-content; color: var(--muted); cursor: pointer; font-size: .9rem; }
+.tp-example-menu .tp-examples { margin: 8px 0 0; }
+
+.vp-intake:has(+ .tp-example-menu) { margin-bottom: 12px; }
+.vp-intake + .tp-example-menu { margin-bottom: 8px; }

@@ -1,0 +1,20 @@
+{
+  "breadboard_half": {
+    "name": "Half-size breadboard (400 tie points)",
+    "columns": 30,
+    "rails": true,
+    "notes": "Columns 1-30, rows a-e and f-j on either side of the centre gap, a + and - rail along the top and the bottom."
+  },
+  "breadboard_full": {
+    "name": "Full-size breadboard (830 tie points)",
+    "columns": 63,
+    "rails": true,
+    "notes": "Columns 1-63. Some full-size boards split each rail in the middle; this model treats rails as continuous."
+  },
+  "breadboard_mini": {
+    "name": "Mini breadboard (170 tie points)",
+    "columns": 17,
+    "rails": false,
+    "notes": "Columns 1-17, no power rails."
+  }
+}

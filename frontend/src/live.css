@@ -1,0 +1,57 @@
+/* Live guidance panel. Uses the palette in vision.css and a few classes from taskplanner.css. */
+.lv-shell { padding-top: 0; padding-bottom: 28px; }
+.lv-shell h2 { font-size: clamp(1.4rem, 3vw, 1.9rem); }
+.lv-intro { max-width: 70ch; padding-top: 22px; border-top: 1px solid var(--line); }
+.lv-intro p { margin: 8px 0 14px; }
+
+.lv-work {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 32px; align-items: start;
+  padding-top: 22px; border-top: 1px solid var(--line);
+}
+.lv-camera { position: sticky; top: 20px; }
+.lv-frame { aspect-ratio: 4 / 3; display: grid; place-items: center; }
+.lv-frame video { height: 100%; object-fit: cover; }
+.lv-frame.off video { visibility: hidden; position: absolute; }
+.lv-nocam { color: var(--muted); line-height: 1.5; margin: 0; }
+
+.lv-verdict { display: flex; align-items: center; gap: 8px; margin: 12px 2px 0; font-weight: 600; }
+.lv-verdict.ok .tp-light { background: var(--mint); }
+.lv-verdict.bad .tp-light { background: var(--coral); }
+.lv-verdict.idle .tp-light { background: var(--muted); }
+.lv-note { color: var(--amber); }
+
+.lv-side > section { margin-bottom: 26px; }
+.lv-instruction { font-size: 1.15rem; margin: 0 0 8px; max-width: 60ch; }
+.lv-side .tp-expect { margin: 0 0 16px; max-width: 60ch; color: var(--muted); }
+
+.lv-log {
+  list-style: none; margin: 0 0 16px; padding: 12px 14px; max-height: 340px; overflow-y: auto;
+  scrollbar-color: var(--muted) transparent;
+  background: var(--mat); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.lv-line { display: grid; grid-template-columns: 4.2em minmax(0, 1fr); gap: 10px; padding: 6px 0; }
+.lv-line + .lv-line { border-top: 1px solid var(--line); }
+.lv-who { font-family: var(--display); font-weight: 700; color: var(--muted); }
+.lv-line.you .lv-who { color: var(--bone); }
+.lv-text { overflow-wrap: anywhere; }
+.lv-text small { display: block; color: var(--muted); font-size: .8rem; margin-top: 2px; }
+.lv-line.quiet .lv-text { color: var(--muted); }
+.lv-line.step .lv-text { font-weight: 600; }
+.lv-line.safety .lv-text, .lv-line.warn .lv-text { color: var(--amber); }
+.lv-line.fix .lv-text { color: var(--coral); }
+.lv-line.done .lv-text { color: var(--mint); font-weight: 600; }
+
+.lv-ask { margin-bottom: 4px; }
+.lv-askrow { display: flex; gap: 10px; }
+.lv-askrow input {
+  flex: 1; min-width: 0; padding: 10px 14px; background: var(--mat); border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.lv-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.lv-check input { width: 18px; height: 18px; accent-color: var(--amber); }
+.lv-rec { border-color: var(--coral); color: var(--coral); }
+
+@media (max-width: 860px) {
+  .lv-work { grid-template-columns: 1fr; }
+  .lv-camera { position: static; }
+}

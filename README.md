@@ -1,6 +1,23 @@
 # Jarvis-project
-an AI assistant that observes a user's workspace, provides step-by-step guidance for hands-on tasks, and monitors progress to correct mistakes in real time. Starting with LEGO assembly, JARVIS aims to support a wide range of physical tasks through computer vision and multi-agent AI.
+An AI assistant that observes a user's workspace, provides step-by-step guidance for hands-on tasks, and monitors progress to correct mistakes in real time. Starting with LEGO assembly, JARVIS aims to support a wide range of physical tasks through computer vision and multi-agent AI.
 
+
+## Run the whole assistant
+
+Type a task, get a plan, and have Jarvis follow it through your camera, point out mistakes and
+answer questions, from the terminal:
+
+```
+cd Python
+python -m jarvis_loop.demo --plan examples/instructions/paper_airplane.json     # no camera, key or model
+python -m jarvis_loop.live --task "help me replace a bike inner tube" --gemini --mic
+```
+
+Details: [docs/loop/README.md](docs/loop/README.md). The parts: instruction generation
+([docs/instructions](docs/instructions/README.md)), vision (below), the live loop
+([docs/loop](docs/loop/README.md)), the 3D assembly graph for LEGO, furniture and CAD builds
+([docs/assembly](docs/assembly/README.md)), and the circuit model for wiring and Arduino projects
+([docs/circuit](docs/circuit/README.md)).
 
 ## Try the vision demo
 
