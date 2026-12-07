@@ -155,10 +155,145 @@ reports only state changes, so the model is called a few times per step, not per
 - **Outputs:** any callable taking a `LoopEvent`. `ConsoleOutput` and `JsonlLog` (every event with
   `timings_ms`, for latency analysis) are included.
 
+## Fast corrections (breadboard)
+
+For breadboard plans (made by `jarvis_circuit`, e.g. `examples/circuits/blink_led.json`) with a fixed
+overhead camera, mistakes are found by geometry, not by a model, and the fix is spoken at once:
+"Move the LED one hole left, to d5 and d6."
+
+```
+settled frame → board.BoardGrid (holes ↔ pixels, from 4 corner holes)
+              → change.ChangeDetector (what changed, in LAB, top-down; which holes)
+              → fastcheck.FastChecker (expected holes from the plan's circuit → jarvis_circuit.compare)
+              → done / mistake + correction / in_progress  ── published at once, spoken as is
+              → nothing it can explain → the vision model, as before (on a hole-labelled crop if asked)
+              → the vision model checks the fast verdict afterwards, off the request thread
+```
+
+- **Map the board once.** Give the image positions of the centres of holes **a1, aN, jN, j1** (N = last
+  column), in that order: `--board-corners "x,y x,y x,y x,y"` (terminal; `--save-board b.json` keeps it,
+  `--board b.json` reuses it), or `"board": {"corners": [...], "image_size": [w, h]}` when creating a web
+  session. The board type (half 30 columns, full 63, mini 17) comes from the circuit.
+- **What changed.** Each settled frame is compared with the last one (what just happened: box and crop)
+  and with the frame at the start of the step (everything the step added, wherever it now is, so a
+  moved part shows whole). Lightness counts half, so color-only changes are seen and lighting drift is not.
+- **Right or wrong.** Leg holes are read from blob ends (resistors, wires) or fitted to the blob's centre
+  (an LED dome hides its legs). `jarvis_circuit.compare` decides by connections: another hole in the same
+  5-hole strip is fine. A leg in another strip is a mistake unless the whole step joins the same pins
+  *and* no other step relies on that strip (later instructions name the planned holes).
+- **The fix.** Templates of about ten words: one/N holes left/right (as the camera sees it), across the
+  gap, wrong row (strip vs rail), move the whole part, flip the LED. The engine speaks a vision mistake
+  that carries a fix directly; there is no advisor call (this also applies to a model judge's own `fix`).
+- **Output.** A mistake is an `advice` event (trigger `vision`, source `board check`) with the fix as
+  `text`, plus `correction: {part, pin, seen_at, should_be, say, box, confidence}` (`box` in the frame's
+  pixels). Session state has `fast` and `correction`. Every event has `timings_ms.settle_to_event`.
+- **The model afterwards.** Model looks run on a worker thread (web: their events come back with the
+  next response the page gets; terminal: drained between frames). A model that is at least 0.8 sure a
+  board-check "mistake" is in fact done overrules it; otherwise its opinion is only logged
+  (`status` event, source `model check`).
+- **Judges.** `JARVIS_JUDGE_PROVIDER=ollama|openai|gemini` (default: the main model's provider);
+  `JARVIS_VISION_MODEL` for Ollama (default `qwen2.5vl:7b`); `JARVIS_JUDGE_CROP=1` judges the
+  hole-labelled crop of the change instead of the whole frame.
+
+**The 1.5 s budget.** Processing from the settled frame to the event takes tens of milliseconds on
+synthetic frames (see `python -m jarvis_loop.fastdemo`); that is not a camera measurement. Most of the
+budget goes to noticing that the board is still: `FrameGate` needs `still_frames` quiet frames. The page
+sends one frame a second with `still_frames=2`, about 2 s before any check, which is over budget; at
+4 frames a second (`FRAME_EVERY_MS` = 250) it is about 0.5 s. The terminal runner reads the camera at
+its own rate (30 fps: 5 still frames ≈ 0.17 s).
+
+**Limits.** A reversed LED cannot be seen from straight above (the dome hides the legs), so "flip the
+LED" is only said when an observation says which leg is where. Removed parts, parts the step does not
+place and non-build steps (upload, test) go to the model. Only the synthetic frames in the tests have
+been checked; nothing has been run on a real camera, real Ollama or real photos yet.
+
+## How to test (Ertan)
+
+**1. Unit tests and the synthetic demo** (no camera, model or key):
+
+```bash
+cd Python
+pip install flask flask-cors python-dotenv requests numpy opencv-python-headless jsonschema
+python -m unittest discover -s tests          # 9 failures in test_capture.PlanTests and test_recognize.ApiTests are on main already
+python -m unittest tests.test_loop_board tests.test_loop_change tests.test_loop_fast tests.test_loop_judges tests.test_loop_bench
+python -m jarvis_loop.fastdemo --save demo_frames --log demo.jsonl   # blink_led with two mistakes; frames + labelled crops
+```
+
+**2. Ollama and the Qwen vision model** (on the GPU machine):
+
+```bash
+ollama pull qwen2.5vl:7b          # check the tag exists: https://ollama.com/library/qwen2.5vl (or try qwen3-vl:8b)
+ollama run qwen2.5vl:7b "hi"      # loads it once; the judge keeps it loaded (keep_alive 30m)
+```
+
+`.env` in `Python/` (or the environment):
+
+```
+JARVIS_JUDGE_PROVIDER=ollama      # who looks at photos: ollama | openai | gemini
+JARVIS_VISION_MODEL=qwen2.5vl:7b  # the Ollama tag you pulled
+JARVIS_JUDGE_CROP=1               # judge the hole-labelled crop of the change (optional)
+OLLAMA_HOST=http://localhost:11434
+GEMINI_API_KEY=...                # only for the gemini judge and for --gemini advice
+OPENAI_API_KEY=...                # only for the openai judge (JARVIS_MAIN_PROVIDER=openai for advice)
+```
+
+**3. Live on the breadboard** (terminal):
+
+```bash
+python -m jarvis_circuit plan examples/circuits/blink_led.json > plan.json
+python -m jarvis_loop.live --plan plan.json --camera 0 --still-frames 5 --log loop.jsonl \
+    --board-corners "x,y x,y x,y x,y" --save-board board.json        # a1, a30, j30, j1 in camera pixels
+```
+
+To find the corners: press `c` while it runs to save a frame to `snapshots/`, open it in any image
+viewer that shows pixel coordinates, and read the centres of holes a1, a30, j30, j1. Next time use
+`--board board.json`. Do not move the camera or the board afterwards.
+
+**4. Stage ~20 photos and run the bench.** Same camera position and lighting as the live run, the
+board mapped once. Take one photo per board state, named in order, for example:
+
+- `00_empty.jpg`, then each correct state: `01_r1_ok.jpg`, `03_led_ok.jpg`, `05_w1_ok.jpg`, `07_gnd_ok.jpg`
+- about 12 mistakes, each built on the correct state before it: resistor leg one column off, two
+  columns off, across the gap; LED shifted one hole; one LED leg off; LED reversed; LED across the
+  gap; ground jumper in the wrong rail; jumper in a strip instead of the rail; jumper one column off
+- 2-3 hard cases: a hand still in view, a part lying loose on the board, a different light
+
+`labels.json` next to them (format in `jarvis_loop/bench.py`):
+
+```json
+{"circuit": "examples/circuits/blink_led.json",
+ "board": {"corners": [[x, y], [x, y], [x, y], [x, y]], "image_size": [w, h]},
+ "photos": [
+   {"file": "01_r1_ok.jpg", "before": "00_empty.jpg", "step": 1, "expected": "done",
+    "holes": {"R1": {"1": "c1", "2": "c5"}}},
+   {"file": "02_r1_off.jpg", "before": "00_empty.jpg", "step": 1, "expected": "mistake",
+    "holes": {"R1": {"1": "c1", "2": "c6"}}, "should_be": "c5"}
+ ]}
+```
+
+```bash
+python -m jarvis_loop.bench photos/ --judges board,ollama,openai,gemini --runs 3 --json bench.json \
+    --price openai=IN,OUT --price gemini=IN,OUT          # your prices per million tokens; omit for no cost
+python -m jarvis_loop.bench photos/ --judges ollama --crop     # the same on the labelled crops
+```
+
+It prints p50/p95 latency, accuracy, tokens per photo and cost per judge, and for `board` how often
+it read the right holes and named the right fix.
+
+**5. Hardware acceptance check.** Live, on the real board, make the 10 mistakes from the list above one
+at a time (put the part in wrong, take your hand away, wait, then fix it). Pass when:
+
+- Jarvis starts saying the fix within **1.5 s** of the board going still, all 10 times (film it with a
+  phone, or add the frame interval and still frames to `settle_to_event` in `loop.jsonl`);
+- the fix names the right hole about **8 times in 10**.
+
+Write down what failed, the lighting and the camera angle.
+
 ## Limits (next phases)
 
-- The advisor is called on the loop's thread, so frames wait while the model answers. The Gemini
-  call is capped at 15 s with one retry, then the rules answer.
+- The advisor is called on the loop's thread, so frames wait while it answers (the Gemini call is
+  capped at 15 s with one retry, then the rules answer). Vision mistakes that come with a fix skip
+  the advisor, and the vision model's looks run on a worker thread (see Fast corrections).
 - Spoken output is on the web page only (the browser's voice); the terminal prints text.
 - The HTTP API follows plans only. Exact LEGO builds with marker calibration run from the terminal.
 - Web sessions live in the server's memory: one server process, lost on restart.
@@ -173,4 +308,4 @@ reports only state changes, so the model is called a few times per step, not per
   brightness, so a change with no hand in view (a brick sliding, a color-only change) may not
   re-trigger a check. Placing a brick by hand does trigger it.
 
-Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page (this). What was fixed along the way: [FIXES.md](FIXES.md).
+Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page · 5 fast breadboard corrections (this). What was fixed along the way: [FIXES.md](FIXES.md).

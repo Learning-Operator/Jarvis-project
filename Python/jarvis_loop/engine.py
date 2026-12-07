@@ -47,6 +47,7 @@ class LoopEvent:
     source: Optional[str] = None    # who wrote the text: "rules", an advisor name, or "fallback"
     detail: Optional[str] = None    # why the fallback was used
     timings_ms: Dict[str, float] = field(default_factory=dict)
+    correction: Optional[Dict[str, Any]] = None   # vision advice: {part, pin, seen_at, should_be, say, box, confidence}
 
     def to_dict(self) -> Dict[str, Any]:
         return {k: v for k, v in self.__dict__.items() if v not in (None, "", {})}
@@ -117,7 +118,30 @@ class LoopEngine:
         self._vision_error = None
         if result is None:
             return []
-        return self._on_result(result, t, {"vision": vision_ms})
+        return self._on_result(result, t, {"vision": vision_ms}, started=t0)
+
+    def on_judgement(self, job: Any, verdict: Optional[Dict[str, Any]], error: Optional[BaseException],
+                     t: float) -> List[LoopEvent]:
+        """A model answer that ran in the background (``background.JudgeRunner``). Call it from the
+        engine's thread, or under the same lock as every other engine call."""
+        accept = getattr(self.pipeline, "accept", None)
+        if not self._started or accept is None:
+            return []
+        if error is not None:
+            accept(job, None, t)
+            return self._vision_failed(error, t)
+        self._vision_error = None
+        result = accept(job, verdict, t)
+        if result is not None:
+            return self._on_result(result, t, {"model": job.model_ms}, started=job.settled_at)
+        if job.kind == "confirm" and verdict is not None:   # for the log: did the model agree?
+            seen = getattr(self.pipeline, "last_confirmation", None) or {}
+            event = LoopEvent("status", t, job.step, status=str(verdict.get("state")), source="model check",
+                              detail=f"model {'agrees with' if seen.get('agrees') else 'disagrees with'} "
+                                     f"the board check ({job.fast_status})",
+                              timings_ms={"model": job.model_ms, "settle_to_event": _ms(self.clock() - job.settled_at)})
+            return self._emit([event], t)
+        return []
 
     def confirm_step(self, t: float) -> List[LoopEvent]:
         """The user says the current step is done. Only pipelines with ``confirm`` allow it
@@ -128,8 +152,11 @@ class LoopEngine:
         result = confirm(t)
         return self._on_result(result, t, {}) if result is not None else []
 
-    def _on_result(self, result: VerificationResult, t: float, timings: Dict[str, float]) -> List[LoopEvent]:
-        events = [LoopEvent("status", t, result.step, status=result.status.value, timings_ms=timings)]
+    def _on_result(self, result: VerificationResult, t: float, timings: Dict[str, float],
+                   started: Optional[float] = None) -> List[LoopEvent]:
+        timings = {**getattr(result, "timings_ms", {}), **timings}
+        events = [LoopEvent("status", t, result.step, status=result.status.value, timings_ms=timings,
+                            source=getattr(result, "source", None))]
         previous, self.last_result = self.last_result, result
         if result.status == Status.CORRECT:
             self.last_result = None
@@ -138,10 +165,28 @@ class LoopEngine:
             else:
                 events.append(self._step_event(t))
         elif result.status == Status.INCORRECT:
-            events.append(self._advice(t, "vision"))
+            events.append(self._vision_mistake(result, t))
         elif previous is not None and previous.status == Status.INCORRECT:
             events.append(self._advice(t, "vision"))  # the mistake was fixed
+        if started is not None and hasattr(result, "timings_ms"):  # plan steps: from the settled frame
+            for event in events:
+                event.timings_ms = {**timings, **event.timings_ms, "settle_to_event": _ms(self.clock() - started)}
         return self._emit(events, t)
+
+    def _vision_mistake(self, result: VerificationResult, t: float) -> LoopEvent:
+        """A mistake that already carries its fix (the board check's ``say``, or the judge's ``fix``)
+        is spoken as is: no advisor call, so it is heard as soon as it is seen. Otherwise the advisor
+        words it as before."""
+        say, fix = getattr(result, "say", None), getattr(result, "fix", None)
+        if not (say or fix):
+            return self._advice(t, "vision")
+        request = AdviceRequest(self.build, self.step, "vision", result, "", tuple(self.history))
+        text = say or fallback_advice(request)
+        event = LoopEvent("advice", t, self.pipeline.step, text, trigger="vision",
+                          source=getattr(result, "source", None) or "rules",
+                          correction=getattr(result, "correction", None))
+        self.history.append(("jarvis", event.text))
+        return event
 
     def on_speech(self, text: str, t: float) -> List[LoopEvent]:
         text = text.strip()

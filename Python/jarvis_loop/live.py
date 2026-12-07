@@ -17,6 +17,9 @@
 --gemini   advice comes from the main model (needs GEMINI_API_KEY, in the environment or a .env file);
            without it, or whenever the model fails, the rule-based advice is used.
 --mic      what you say is transcribed (Whisper tiny) and sent to JARVIS; needs sounddevice and faster-whisper.
+--board-corners "x,y x,y x,y x,y"   breadboard plans: image positions of holes a1, aN, jN, j1 (N = last column);
+           turns on fast hole-level corrections (see docs/loop/README.md). --board-type picks the board
+           (default: the circuit's, else breadboard_half); --save-board FILE keeps it; --board FILE reuses it.
 
 Without --calibration, the four printed markers are looked for in the first frames
 (make the sheet with: python -m jarvis_vision.preprocess sheet sheet.png --studs-x 16 --studs-y 16).
@@ -66,13 +69,15 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
              commands: "Optional[queue.Queue[str]]" = None,
              snapshot: Optional[Callable[[Any], str]] = None,
              lost: Callable[[], bool] = lambda: False,
-             speech: "Optional[queue.Queue[str]]" = None) -> LoopEngine:
+             speech: "Optional[queue.Queue[str]]" = None,
+             answers: "Optional[queue.Queue]" = None) -> LoopEngine:
     """Feed frames, typed commands and transcribed speech to the engine until the build is done,
     'q' is typed, or the frames end.
 
     ``speech`` holds what the microphone heard. It is never read as a command, so saying
-    "q" does not quit. Both queues are filled by other threads and emptied here, which
-    keeps every engine call on this thread.
+    "q" does not quit. ``answers`` holds the vision model's background answers
+    (``background.queue_runner``). The queues are filled by other threads and emptied here,
+    which keeps every engine call on this thread.
     """
     t, frame = 0.0, None
     engine.start(t)
@@ -90,6 +95,9 @@ def run_live(engine: LoopEngine, frames: Iterable[Tuple[float, Any]],
                 engine.on_speech(line, t)
         while speech is not None and not speech.empty():
             engine.on_speech(speech.get_nowait(), t)
+        while answers is not None and not answers.empty():
+            job, verdict, error = answers.get_nowait()
+            engine.on_judgement(job, verdict, error, t)
         engine.on_frame(frame, t)
         engine.tick(t)
         if engine.finished:
@@ -150,6 +158,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--pause", type=float, default=1.5, help="seconds of silence that end a spoken sentence")
     ap.add_argument("--silence-threshold", type=float, default=20.0,
                     help="microphone loudness below this counts as silence; raise it in a noisy room")
+    ap.add_argument("--board-corners", help='breadboard: image x,y of holes a1, aN, jN, j1, e.g. "102,88 530,80 538,300 98,310"')
+    ap.add_argument("--board", dest="board_file", help="breadboard: a board JSON saved with --save-board")
+    ap.add_argument("--board-type", help="breadboard_half (default), breadboard_full or breadboard_mini")
+    ap.add_argument("--save-board", help="write the board corners to this JSON file, to reuse with --board")
     args = ap.parse_args(argv)
 
     if sum(bool(x) for x in (args.build, args.plan, args.task)) != 1:
@@ -164,6 +176,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         elif args.plan:
             plan = load_plan(args.plan)
         if plan is not None:
+            fast = make_fast(args, plan)
             judge = make_judge(args.model)
             advisor = make_advisor(args.model) if args.gemini else None
             source = FrameSource(args.video if args.video else args.camera)
@@ -171,7 +184,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"Could not start: {exc}", file=sys.stderr)
         return 2
     if plan is not None:
-        return _with_microphone(args, source, lambda speech: _run_plan(args, plan, judge, source, advisor, speech))
+        return _with_microphone(args, source,
+                                lambda speech: _run_plan(args, plan, judge, source, advisor, speech, fast))
 
     try:
         build = BuildSpec.from_dict(json.loads(Path(args.build).read_text(encoding="utf-8")))
@@ -212,6 +226,24 @@ def _with_microphone(args: argparse.Namespace, source: Any, run: Callable[["queu
         source.close()  # also when calibration fails or the user quits
         if mic is not None:
             mic.stop()
+
+
+def load_board(args: argparse.Namespace, default_type: Optional[str] = None) -> Any:
+    """The breadboard grid from --board-corners or --board, or None. Saves it with --save-board.
+    Raises ValueError for bad corners or an unknown board type."""
+    from .board import BoardGrid, parse_corners
+
+    if getattr(args, "board_file", None):
+        grid = BoardGrid.load(args.board_file)
+    elif getattr(args, "board_corners", None):
+        grid = BoardGrid.from_corners(parse_corners(args.board_corners),
+                                      args.board_type or default_type or "breadboard_half")
+    else:
+        return None
+    if getattr(args, "save_board", None):
+        grid.save(args.save_board)
+        print(f"Saved the board corners to {args.save_board}")
+    return grid
 
 
 def _load_env() -> None:
@@ -255,15 +287,32 @@ def plan_from_task(text: str) -> Any:
 
 
 def make_judge(model: Optional[str] = None) -> Any:
-    """The vision model that judges plan steps. Raises RuntimeError without an API key."""
-    from .plan import GeminiStepJudge
+    """The vision model that judges plan steps: JARVIS_JUDGE_PROVIDER (ollama, openai or gemini;
+    default the main model's provider), JARVIS_JUDGE_CROP=1 to judge the labelled crop.
+    Raises RuntimeError without an API key (Ollama needs none)."""
+    from .providers import make_step_judge
 
     _load_env()
-    return GeminiStepJudge(model=model)
+    return make_step_judge(model)
+
+
+def make_fast(args: argparse.Namespace, plan: Any) -> Any:
+    """The fast board check when a board was given and the plan is a breadboard circuit, else None."""
+    meta_circuit = (getattr(plan, "meta", None) or {}).get("circuit") or {}
+    grid = load_board(args, meta_circuit.get("board") if isinstance(meta_circuit, dict) else None)
+    if grid is None:
+        return None
+    from .fastcheck import FastChecker
+
+    fast = FastChecker.for_plan(plan, grid)
+    if fast is None:
+        print("Warning: --board given, but this plan has no breadboard circuit; the board check is off.",
+              file=sys.stderr)
+    return fast
 
 
 def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
-              advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None) -> int:
+              advisor: Any = None, speech: "Optional[queue.Queue[str]]" = None, fast: Any = None) -> int:
     import cv2
 
     from jarvis_vision.preprocess import FrameGate
@@ -273,8 +322,11 @@ def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
     outputs = [ConsoleOutput(verbose=args.verbose)]
     if args.log:
         outputs.append(JsonlLog(args.log))
+    from .background import queue_runner
+
+    runner, answers = queue_runner()     # the model looks on a worker; frames keep flowing meanwhile
     pipeline = PlanPipeline(plan, judge, gate=FrameGate(still_frames=args.still_frames),
-                            min_interval=args.check_every)
+                            min_interval=args.check_every, fast=fast, runner=runner)
     engine = LoopEngine(pipeline, advisor, outputs=outputs, idle_after=args.idle_after,
                         intro=plan_intro(plan), finished_text="Task complete. Nice work!")
     shots = Path(args.snapshots)
@@ -291,7 +343,8 @@ def _run_plan(args: argparse.Namespace, plan: Any, judge: Any, source: Any,
     advice = f"advice from {advisor.name}" if advisor is not None else "rule-based advice"
     print(f"Task: {plan.title} ({len(plan.steps)} steps; steps judged by {judge.name}; {advice}).\n"
           f"{talk}, 'n' when a step is done but JARVIS has not noticed, 'c' for a snapshot, 'q' to quit.\n")
-    run_live(engine, source.frames(), _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech)
+    run_live(engine, source.frames(), _stdin_lines(), snapshot, lost=lambda: source.lost, speech=speech,
+             answers=answers)
     return 0
 
 

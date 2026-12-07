@@ -2,7 +2,8 @@
 
     engine = LoopEngine(pipeline, advisor=GeminiAdvisor())
 
-Needs GEMINI_API_KEY (``GEMINI_MODEL`` picks the model, default gemini-3.8-flash).
+Needs GEMINI_API_KEY (``GEMINI_MODEL`` picks the model, default gemini-3.8-flash), or OPENAI_API_KEY
+with JARVIS_MAIN_PROVIDER=openai (see ``providers``).
 The call has a short timeout and one retry; if it fails, the engine answers with the
 rule-based ``fallback_advice`` instead, so the user always hears something.
 """
@@ -10,7 +11,9 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from jarvis_vision.llm_guidance import FeedbackMode, build_prompt, make_client, query_llm
+from jarvis_vision.llm_guidance import FeedbackMode, build_prompt, query_llm
+
+from .providers import make_client
 
 from .advice import AdviceRequest
 

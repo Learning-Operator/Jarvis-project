@@ -59,6 +59,7 @@ class LoopApiTests(unittest.TestCase):
             mock.patch.object(api, "judge_factory", lambda: self.judge),
             mock.patch.object(api, "advisor_factory", lambda: Advisor()),
             mock.patch.object(api, "clock", lambda: self.now[0]),
+            mock.patch.object(api, "background_judging", False),   # judged inside the request
             mock.patch.dict(api._sessions, {}, clear=True),
         ]
         for p in patches:
@@ -139,7 +140,9 @@ class LoopApiTests(unittest.TestCase):
 
         events, state = self.settle(sid, 70)
         self.assertEqual([e["kind"] for e in events], ["status", "advice"])
-        self.assertEqual(events[1]["source"], "model-test")
+        # a mistake that comes with its fix is spoken as is, without asking the advisor to reword it
+        self.assertEqual((events[1]["text"], events[1]["source"]),
+                         ("The corners do not meet. Refold them to the crease.", "vision-test"))
         self.assertEqual(state["seen_status"], "incorrect")
 
         events, state = self.settle(sid, -70)
