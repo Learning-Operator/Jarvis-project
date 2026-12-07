@@ -105,4 +105,48 @@ class OllamaStepJudge:
         return parse_judgement(text)
 
 
-__all__ = ["OllamaStepJudge", "OllamaError", "JUDGE_SCHEMA", "DEFAULT_MODEL"]
+class OllamaClient:
+    """The local vision model with the same two calls as the Gemini and OpenAI clients, so it can
+    stand in for them outside the step judge (recognizing parts, sizes, designs):
+
+        client.complete(prompt, temperature) -> JSON text
+        client.ask_about_image(image, mime, prompt) -> JSON text
+
+    Replies are forced to JSON (``format: "json"``); ``last_usage`` holds the last call's tokens.
+    """
+
+    def __init__(self, model: Optional[str] = None, host: Optional[str] = None, timeout: float = 120.0,
+                 num_predict: int = 2048, keep_alive: str = "30m",
+                 transport: Optional[Transport] = None) -> None:
+        self.model = model or os.environ.get("JARVIS_VISION_MODEL") or DEFAULT_MODEL
+        self.host = (host or _host()).rstrip("/")
+        self.num_predict = num_predict
+        self.keep_alive = keep_alive
+        self.api_key = "local"           # no key needed; callers check this attribute
+        self.last_usage: Dict[str, int] = {}
+        self._transport = transport or (lambda url, body: _http_post(url, body, timeout))
+
+    def _chat(self, message: Dict[str, Any], temperature: float) -> str:
+        body = {"model": self.model, "messages": [message], "stream": False, "format": "json",
+                "think": False, "keep_alive": self.keep_alive,
+                "options": {"temperature": temperature, "num_predict": self.num_predict}}
+        reply = self._transport(f"{self.host}/api/chat", body)
+        try:
+            text = reply["message"]["content"]
+        except (KeyError, TypeError):
+            raise OllamaError(f"Ollama's reply did not have the expected shape: {str(reply)[:200]}") from None
+        self.last_usage = {"input_tokens": int(reply.get("prompt_eval_count") or 0),
+                           "output_tokens": int(reply.get("eval_count") or 0)}
+        if not isinstance(text, str) or not text.strip():
+            raise OllamaError("Ollama's answer had no text")
+        return text
+
+    def complete(self, prompt: str, temperature: float = 0.8) -> str:
+        return self._chat({"role": "user", "content": prompt}, temperature)
+
+    def ask_about_image(self, image: bytes, mime: str, prompt: str) -> str:
+        return self._chat({"role": "user", "content": prompt,
+                           "images": [base64.b64encode(image).decode("ascii")]}, 0.0)
+
+
+__all__ = ["OllamaStepJudge", "OllamaClient", "OllamaError", "JUDGE_SCHEMA", "DEFAULT_MODEL"]

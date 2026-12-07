@@ -7,7 +7,7 @@ import {
 } from "./live.js";
 import CircuitView from "./CircuitView.jsx";
 
-const FRAME_EVERY_MS = 1000; // the server looks only when the table settles; this is just the sampling rate
+const FRAME_EVERY_MS = 250; // the server looks only when the table settles; 4 frames a second lets it notice that in ~0.75 s
 const FRAME_WIDTH = 640;
 
 function readAloud(text) {

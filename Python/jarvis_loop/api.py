@@ -93,7 +93,8 @@ def _make_advisor() -> Any:
 
 def _make_gate() -> Any:
     from jarvis_vision.preprocess import FrameGate
-    return FrameGate(still_frames=2)  # the page sends about one frame a second
+    # The page sends about four frames a second: three quiet ones (~0.75 s) mean the table has settled.
+    return FrameGate(still_frames=3)
 
 
 def _transcribe(recording: Any) -> str:

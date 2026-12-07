@@ -16,7 +16,7 @@ from jarvis_vision.recognize import main as cli_main, recognize_files, vocabular
 from jarvis_vision.video import sample_frames
 
 ROOT = Path(__file__).resolve().parent.parent
-_ENV_KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "GEMINI_FALLBACK_MODEL")
+_ENV_KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL", "GEMINI_FALLBACK_MODEL", "JARVIS_RECOGNIZER")
 _saved_env = {}
 
 

@@ -50,7 +50,8 @@ import time
 
 from flask import Blueprint, current_app, jsonify, request
 
-from .gemini import GeminiError, GeminiRecognizer
+from .gemini import GeminiError
+from .recognizers import make_recognizer, missing_key_message
 from .inventory import compare, need_from_build
 from .designcheck import check_design
 from .adapters import get_adapter, known_domains
@@ -202,9 +203,9 @@ def recognize():
 
     recognizer = current_app.config.get("VISION_RECOGNIZER")
     if recognizer is None:
-        recognizer = GeminiRecognizer(scan_timeout=20)
+        recognizer = make_recognizer(scan_timeout=20)
         if not recognizer.api_key:
-            return _error("GEMINI_API_KEY is not set on the server", 503)
+            return _error(missing_key_message(), 503)
 
     adapter = get_adapter(request.form.get("domain") or (build.domain if build else None))
     trace: list = []
@@ -307,9 +308,9 @@ def options():
     if payload.get("generate"):
         recognizer = current_app.config.get("VISION_RECOGNIZER")
         if recognizer is None:
-            recognizer = GeminiRecognizer()
+            recognizer = make_recognizer()
             if not recognizer.api_key:
-                return _error("GEMINI_API_KEY is not set on the server", 503)
+                return _error(missing_key_message(), 503)
         try:
             result = propose_designs(have, recognizer, n=n, adapter=adapter, constraints=constraints.strip())
             generated, notes = result.options, result.notes
@@ -340,9 +341,9 @@ def step_check():
         return _error(f"invalid request: {exc}", 400)
     recognizer = current_app.config.get("VISION_RECOGNIZER")
     if recognizer is None:
-        recognizer = GeminiRecognizer()
+        recognizer = make_recognizer()
         if not recognizer.api_key:
-            return _error("GEMINI_API_KEY is not set on the server", 503)
+            return _error(missing_key_message(), 503)
     try:
         return jsonify(check_step(recognizer, data, MIME[ext], build, step))
     except GeminiError as exc:
@@ -364,9 +365,9 @@ def dims():
         return _error(f"invalid items: {exc}", 400)
     recognizer = current_app.config.get("VISION_RECOGNIZER")
     if recognizer is None:
-        recognizer = GeminiRecognizer()
+        recognizer = make_recognizer()
         if not recognizer.api_key:
-            return _error("GEMINI_API_KEY is not set on the server", 503)
+            return _error(missing_key_message(), 503)
     notes: list = []
     try:
         have, notes = estimate_sizes(have, recognizer)

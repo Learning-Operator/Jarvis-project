@@ -82,7 +82,7 @@ class LoopApiTests(unittest.TestCase):
     def settle(self, sid, shade):
         """Show a new scene and hold it still until the gate lets the judge look; returns all events."""
         events = []
-        for _ in range(3):
+        for _ in range(4):     # the frame that changes the scene, then the gate's three still frames
             body = self.frame(sid, shade).get_json()
             events += body["events"]
         return events, body["state"]

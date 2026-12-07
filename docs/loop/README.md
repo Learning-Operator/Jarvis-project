@@ -198,8 +198,8 @@ settled frame → board.BoardGrid (holes ↔ pixels, from 4 corner holes)
 **The 1.5 s budget.** Processing from the settled frame to the event takes tens of milliseconds on
 synthetic frames (see `python -m jarvis_loop.fastdemo`); that is not a camera measurement. Most of the
 budget goes to noticing that the board is still: `FrameGate` needs `still_frames` quiet frames. The page
-sends one frame a second with `still_frames=2`, about 2 s before any check, which is over budget; at
-4 frames a second (`FRAME_EVERY_MS` = 250) it is about 0.5 s. The terminal runner reads the camera at
+sends four frames a second (`FRAME_EVERY_MS` = 250, never two requests at once) with `still_frames=3`,
+about 0.75 s before a check (it was one a second with `still_frames=2`, about 2 s, over budget). The terminal runner reads the camera at
 its own rate (30 fps: 5 still frames ≈ 0.17 s).
 
 **Limits.** A reversed LED cannot be seen from straight above (the dome hides the legs), so "flip the
@@ -214,7 +214,7 @@ been checked; nothing has been run on a real camera, real Ollama or real photos 
 ```bash
 cd Python
 pip install flask flask-cors python-dotenv requests numpy opencv-python-headless jsonschema
-python -m unittest discover -s tests          # 9 failures in test_capture.PlanTests and test_recognize.ApiTests are on main already
+python -m unittest discover -s tests
 python -m unittest tests.test_loop_board tests.test_loop_change tests.test_loop_fast tests.test_loop_judges tests.test_loop_bench
 python -m jarvis_loop.fastdemo --save demo_frames --log demo.jsonl   # blink_led with two mistakes; frames + labelled crops
 ```
@@ -232,6 +232,8 @@ ollama run qwen2.5vl:7b "hi"      # loads it once; the judge keeps it loaded (ke
 JARVIS_JUDGE_PROVIDER=ollama      # who looks at photos: ollama | openai | gemini
 JARVIS_VISION_MODEL=qwen2.5vl:7b  # the Ollama tag you pulled
 JARVIS_JUDGE_CROP=1               # judge the hole-labelled crop of the change (optional)
+JARVIS_RECOGNIZER=ollama          # who names the parts in a photo (/api/vision/recognize, sizes, designs):
+                                  # gemini (default) | ollama (same JARVIS_VISION_MODEL) | openai
 OLLAMA_HOST=http://localhost:11434
 GEMINI_API_KEY=...                # only for the gemini judge and for --gemini advice
 OPENAI_API_KEY=...                # only for the openai judge (JARVIS_MAIN_PROVIDER=openai for advice)
