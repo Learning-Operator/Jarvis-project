@@ -148,10 +148,14 @@ def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str,
     kind = "video" if ext in VIDEO_EXT else "photo"
     before = dict(getattr(recognizer, "stats", {}) or {})
     t0 = time.perf_counter()
-    with tempfile.NamedTemporaryFile(suffix=ext) as tmp:
-        tmp.write(data)
-        tmp.flush()
-        recs, sources = recognize_files([tmp.name], recognizer, frames=6, vocabulary=vocabulary, hint=hint)
+    # Closed before reading: on Windows an open NamedTemporaryFile cannot be opened again by name.
+    fd, tmp_path = tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(fd, "wb") as tmp:
+            tmp.write(data)
+        recs, sources = recognize_files([tmp_path], recognizer, frames=6, vocabulary=vocabulary, hint=hint)
+    finally:
+        os.unlink(tmp_path)
     ms = int((time.perf_counter() - t0) * 1000)
     st = getattr(recognizer, "stats", {}) or {}
     calls = st.get("calls", 0) - before.get("calls", 0)
