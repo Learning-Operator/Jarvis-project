@@ -282,6 +282,13 @@ body {
 .vp-size select { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--mat-deep); color: inherit; font: inherit; }
 .vp-size input { max-width: 14rem; }
 .vp-size input.bad { border-color: #f0b73d; }
+/* Larger previews so wide builds are readable */
+.vp-option { grid-template-columns: 260px 1fr; }
+.vp-option .vp-3d, .vp-option .vp-board { height: 200px; }
+@media (max-width: 640px) { .vp-option { grid-template-columns: 1fr; } .vp-option .vp-3d { height: 220px; } }
+
+.voicebar{display:flex;align-items:center;gap:.6rem;margin:.5rem 0}
+.voicelevel{display:inline-block;height:8px;border-radius:4px;background:currentColor;opacity:.6;transition:width .05s}
 
 .vp-head { max-width: 54ch; }
 .vp-assembly .vp-work {
