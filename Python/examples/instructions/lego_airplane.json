@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Small LEGO airplane",
+  "goal": "A small LEGO airplane about 8 studs long: a white body, a blue and yellow cockpit at the right (the nose), a red and yellow tail at the left, and a red wing with a gray engine at each tip.",
+  "needs_clarification": false,
+  "clarifying_questions": [],
+  "assumptions": [
+    "You sit at a table with a flat, clear surface in front of you. Left, right, front (toward you) and back (away from you) are as you see them.",
+    "The nose of the plane points to your right and the tail to your left.",
+    "Studs are the round bumps on top of a part. A brick is tall (3 plates high) and a plate is flat (1 plate high).",
+    "The plane is built on the table without a baseplate."
+  ],
+  "materials": [
+    {"name": "red plate_2x6", "kind": "material", "quantity": "1"},
+    {"name": "white brick_2x4", "kind": "material", "quantity": "3"},
+    {"name": "blue brick_2x2", "kind": "material", "quantity": "1"},
+    {"name": "yellow plate_2x2", "kind": "material", "quantity": "1"},
+    {"name": "red brick_1x2", "kind": "material", "quantity": "1"},
+    {"name": "yellow plate_1x4", "kind": "material", "quantity": "1"},
+    {"name": "dark_bluish_gray brick_1x2", "kind": "material", "quantity": "2"}
+  ],
+  "safety_notes": ["Small parts can choke young children. Keep them away from anyone who still puts things in their mouth."],
+  "steps": [
+    {
+      "index": 1,
+      "title": "Lay the wing plate",
+      "instruction": "Put the red 2x6 plate flat on the table in front of you with its long side running toward and away from you.",
+      "pick_up": "The red 2x6 plate: the only red plate with 6 studs in a row. The two red 2x4 plates are shorter and are not used.",
+      "placement": "Flat on the table with the studs facing up, centered in front of you, its long side pointing toward and away from you. This is the wing.",
+      "expected_result": "One red 2x6 plate lies alone on the table with its studs up, 2 studs wide from left to right and 6 studs long from front to back.",
+      "materials_used": ["red plate_2x6"],
+      "common_mistakes": ["Using a red 2x4 plate (4 studs long) instead of the 2x6.", "Laying the plate with its long side running left to right."]
+    },
+    {
+      "index": 2,
+      "title": "Add the left half of the body",
+      "instruction": "Press one white 2x4 brick onto the middle of the wing plate with its long side running left to right and its right end on the plate's left column of studs.",
+      "pick_up": "One white 2x4 brick: 2 studs wide and 4 studs long. The white 2x2 bricks are square and are not used.",
+      "placement": "Long side left to right, centered front to back so 2 rows of plate studs show in front of it and 2 rows behind it. Its right end covers the left column of the plate's middle two rows and the rest sticks out 3 studs to the left of the plate.",
+      "expected_result": "The red plate has one white 2x4 brick on its middle. The brick runs left to right, sticks out 3 studs past the plate's left edge, and leaves the plate's right column and its front and back two rows uncovered.",
+      "materials_used": ["white brick_2x4"],
+      "common_mistakes": ["Setting the brick with its long side front to back along the wing.", "Centering the brick on the plate instead of letting it stick out to the left."]
+    },
+    {
+      "index": 3,
+      "title": "Add the right half of the body",
+      "instruction": "Press a second white 2x4 brick onto the plate's right column of studs so it touches the right end of the first brick and points the same way.",
+      "pick_up": "A second white 2x4 brick, the same kind as in step 2.",
+      "placement": "Long side left to right, directly in line with the first brick and touching it with no gap. Its left end covers the right column of the plate's middle two rows and the rest sticks out 3 studs to the right of the plate.",
+      "expected_result": "A white body 2 studs wide and 8 studs long runs left to right across the middle of the red plate. 2 rows of red plate studs show in front of the body and 2 rows behind it.",
+      "materials_used": ["white brick_2x4"],
+      "common_mistakes": ["Leaving a gap between the two white bricks.", "Turning the second brick so its long side runs front to back."]
+    },
+    {
+      "index": 4,
+      "title": "Lock the body together",
+      "instruction": "Press a third white 2x4 brick on top of the body so it sits across the join between the two lower bricks.",
+      "pick_up": "The third white 2x4 brick.",
+      "placement": "On top of the body, long side left to right, covering the 2 right-most studs of the left brick and the 2 left-most studs of the right brick. It leaves 2 columns of studs uncovered at the left end of the body and 2 columns at the right end.",
+      "expected_result": "The white body (two 2x4 bricks end to end) has one more white 2x4 brick centered on top of the join. The top of the body shows 2 columns of studs at the left end and 2 columns at the right end, and the red plate still shows in front and behind.",
+      "materials_used": ["white brick_2x4"],
+      "common_mistakes": ["Placing the third brick over one end of the body instead of over the join.", "Turning it so its long side runs front to back."]
+    },
+    {
+      "index": 5,
+      "title": "Build the cockpit",
+      "instruction": "Press the blue 2x2 brick onto the right end of the body, on top of the 2 right-most columns of studs.",
+      "pick_up": "The blue 2x2 brick: square with 4 studs. The blue 2x4 bricks are longer and are not used.",
+      "placement": "On top of the right white brick, covering its 2 right-most columns of studs, with its front, back and right edges in line with the edges of the body.",
+      "expected_result": "A blue 2x2 brick sits on the right end of the body, right next to the raised white brick. Its front, back and right edges line up with the white body. The left end of the body still shows 2 empty columns of studs.",
+      "materials_used": ["blue brick_2x2"],
+      "common_mistakes": ["Using a blue 2x4 brick.", "Putting the blue brick on the left end of the body."]
+    },
+    {
+      "index": 6,
+      "title": "Cap the cockpit",
+      "instruction": "Press the yellow 2x2 plate flat on top of the blue 2x2 brick.",
+      "pick_up": "The yellow 2x2 plate: flat and thin. The yellow 2x2 bricks are taller and are not used.",
+      "placement": "On top of the blue brick, covering all 4 of its studs, with its edges in line with the blue brick on all four sides.",
+      "expected_result": "The right end of the body now has a blue brick with a thin yellow plate on top. The yellow plate has the same footprint as the blue brick. Everything built in steps 1 to 4 is unchanged.",
+      "materials_used": ["yellow plate_2x2"],
+      "common_mistakes": ["Using a yellow 2x2 brick, which makes the cockpit too tall.", "Setting the plate off center so one row of blue studs shows."]
+    },
+    {
+      "index": 7,
+      "title": "Add the tail fin",
+      "instruction": "Press the red 1x2 brick onto the left-most column of studs on top of the body, with its long side running front to back.",
+      "pick_up": "The red 1x2 brick: 1 stud wide and 2 studs long, tall like a brick. The gray 1x2 bricks look similar but are gray and are not used here.",
+      "placement": "On top of the left end of the body, on the left-most column of studs, covering both studs of that column. Its long side runs front to back.",
+      "expected_result": "A red 1x2 brick stands on the left end of the body, running front to back. The column of 2 studs just right of the red brick is still empty. The cockpit is unchanged on the right.",
+      "materials_used": ["red brick_1x2"],
+      "common_mistakes": ["Turning the red brick so its long side runs left to right.", "Using a gray 1x2 brick."]
+    },
+    {
+      "index": 8,
+      "title": "Add the tailplane",
+      "instruction": "Press the yellow 1x4 plate across the empty column of studs just right of the red tail fin, with its long side running front to back.",
+      "pick_up": "The yellow 1x4 plate: a thin yellow plate with 4 studs in a row.",
+      "placement": "On top of the body in the column of studs right next to the red fin, long side front to back, centered so it sticks out 1 stud toward you and 1 stud away from you.",
+      "expected_result": "A yellow 1x4 plate lies against the red fin, with 1 stud sticking out in front of the body and 1 stud sticking out behind it. The raised white brick starts right after it.",
+      "materials_used": ["yellow plate_1x4"],
+      "common_mistakes": ["Centering the plate so it overhangs on one side only.", "Setting the plate with its long side left to right."]
+    },
+    {
+      "index": 9,
+      "title": "Add the front engine",
+      "instruction": "Press one gray 1x2 brick onto the front edge of the wing, on the row of studs nearest you, with its long side running left to right.",
+      "pick_up": "One dark gray 1x2 brick: tall like a brick, 1 stud wide and 2 studs long. The dark gray 1x2 plates are thin and are not used.",
+      "placement": "On the red wing plate, on the row of studs at its front edge (the edge nearest you), covering both studs of that row, long side left to right.",
+      "expected_result": "A gray 1x2 brick sits on the front edge of the red wing, in front of the white body. The back half of the wing is still bare.",
+      "materials_used": ["dark_bluish_gray brick_1x2"],
+      "common_mistakes": ["Using a gray 1x2 plate, which is too thin to look like an engine.", "Placing the brick on the row next to the body instead of at the wing's front edge."]
+    },
+    {
+      "index": 10,
+      "title": "Add the rear engine",
+      "instruction": "Press the second gray 1x2 brick onto the back edge of the wing, on the row of studs furthest from you, with its long side running left to right.",
+      "pick_up": "The second dark gray 1x2 brick.",
+      "placement": "On the red wing plate, on the row of studs at its back edge (the edge furthest from you), covering both studs of that row, long side left to right, mirroring the front engine.",
+      "expected_result": "The finished plane: a white body 8 studs long with a blue and yellow cockpit at the right end and a red fin and yellow tailplane at the left end, on a red wing with one gray engine at the front edge and one at the back edge.",
+      "materials_used": ["dark_bluish_gray brick_1x2"],
+      "common_mistakes": ["Turning the engine so its long side runs front to back.", "Putting both engines on the same side of the body."]
+    }
+  ]
+}

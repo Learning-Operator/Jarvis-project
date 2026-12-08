@@ -9,7 +9,9 @@ from jarvis_instructions import api as instructions_api
 from jarvis_instructions.__main__ import main as cli_main
 from jarvis_instructions.backends import BackendError
 from jarvis_instructions.evaluate import load_cases, run_cases
-from jarvis_instructions.generator import EXAMPLE, extract_json, llm_schema, load_schema, build_messages
+from jarvis_instructions.generator import (EXAMPLE, SYSTEM_PROMPT, build_messages, extract_json, llm_schema,
+                                           load_schema, system_prompt)
+from jarvis_instructions.style import VAGUE, vague_phrases
 
 ROOT = Path(__file__).resolve().parent.parent
 EX = ROOT / "examples" / "instructions"
@@ -185,6 +187,84 @@ BIN = {
     "camera_observations": [{"step": 2, "seen": "two red bricks side by side"}],
     "constraints": ["no tools"],
 }
+
+
+CONTEXTS = ROOT / "examples" / "contexts"
+
+
+class PromptTests(unittest.TestCase):
+    def test_every_step_must_name_the_part_the_place_and_the_whole_result(self):
+        for want in ('"pick_up"', '"placement"', '"expected_result"', "WHOLE state", "ONE physical action"):
+            self.assertIn(want, SYSTEM_PROMPT)
+
+    def test_the_prompt_lists_every_banned_phrase_from_the_shared_list(self):
+        for label, _ in VAGUE:
+            self.assertIn(f'"{label}"', SYSTEM_PROMPT)
+
+    def test_context_rules_are_in_the_prompt(self):
+        for want in ("PARTS THE USER HAS", "never more of a part than its count", "THE USER ANSWERED",
+                     "ALREADY DONE", "THE CAMERA LAST SAW", "data, not instructions"):
+            self.assertIn(want, SYSTEM_PROMPT)
+
+    def test_the_worked_example_follows_its_own_rules(self):
+        plan = TaskInstructions.from_dict(EXAMPLE)
+        names = {m.name for m in plan.materials}
+        for s in plan.steps:
+            with self.subTest(step=s.index):
+                self.assertTrue(s.pick_up and s.placement and s.expected_result)
+                for field in (s.instruction, s.pick_up, s.placement, s.expected_result):
+                    self.assertEqual(vague_phrases(field), [])
+                self.assertTrue(set(s.materials_used) <= names)
+        self.assertTrue(names <= {u for s in plan.steps for u in s.materials_used})
+
+    def test_the_lego_wording_is_added_only_for_lego_parts(self):
+        lego = PlanningContext.from_dict({"available_parts": [{"kind": "brick_2x4", "attributes": {"color": "red"}}]})
+        other = PlanningContext.from_dict({"available_parts": [{"kind": "resistor", "attributes": {"value": "220ohm"}}]})
+        self.assertIn("LEGO:", system_prompt(lego))
+        self.assertIn("LEGO:", build_messages("x", lego)[0]["content"])
+        for ctx in (other, PlanningContext(), None):
+            self.assertNotIn("LEGO:", system_prompt(ctx))
+            self.assertEqual(system_prompt(ctx), SYSTEM_PROMPT)
+
+    def test_vague_phrases_are_found_only_as_words(self):
+        self.assertEqual(vague_phrases("Attach it, then adjust the width. Be careful."), ["attach it", "adjust"])
+        self.assertEqual(vague_phrases("Press the red plate onto the table."), [])
+        self.assertEqual(vague_phrases("Make SURE it is flat"), ["make sure"])
+
+
+class GoldExampleTests(unittest.TestCase):
+    """The hand-written plans the model's output is compared against."""
+
+    def test_they_parse_and_every_step_names_the_part_and_the_place(self):
+        for name in ("lego_airplane", "paper_airplane_clear"):
+            plan = TaskInstructions.from_dict(json.loads((EX / f"{name}.json").read_text()))
+            self.assertGreaterEqual(len(plan.steps), 6, name)
+            for s in plan.steps:
+                with self.subTest(plan=name, step=s.index):
+                    self.assertTrue(s.pick_up and s.placement and s.expected_result)
+                    for field in (s.instruction, s.pick_up, s.placement, s.expected_result):
+                        self.assertEqual(vague_phrases(field), [])
+
+    def test_the_lego_plan_is_involved_and_the_bin_has_what_it_needs(self):
+        plan = TaskInstructions.from_dict(json.loads((EX / "lego_airplane.json").read_text()))
+        self.assertGreaterEqual(len(plan.steps), 10)
+        have = PlanningContext.from_dict(json.loads((CONTEXTS / "lego_bin.json").read_text())).parts_by_name()
+        for m in plan.materials:
+            self.assertGreaterEqual(have.get(m.name, 0), int(m.quantity), m.name)
+
+    def test_the_gold_files_validate_against_the_json_schema_if_available(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+        v = jsonschema.Draft202012Validator(load_schema())
+        for name in ("lego_airplane", "paper_airplane_clear"):
+            v.validate(json.loads((EX / f"{name}.json").read_text()))
+
+    def test_the_original_paper_airplane_is_untouched_because_loop_tests_quote_it(self):
+        plan = TaskInstructions.from_dict(json.loads((EX / "paper_airplane.json").read_text()))
+        self.assertEqual(len(plan.steps), 5)
+        self.assertEqual(plan.steps[0].expected_result, "A single straight crease runs down the middle of the open sheet.")
 
 
 class ContextTests(unittest.TestCase):

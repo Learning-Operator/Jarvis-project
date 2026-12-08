@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "title": "Fold a classic paper airplane",
+  "goal": "A symmetrical dart-shaped paper airplane with a pointed nose and two flat wings that stick out level on both sides of the body.",
+  "needs_clarification": false,
+  "clarifying_questions": [],
+  "assumptions": [
+    "One standard sheet of letter or A4 paper, unfolded, on a flat table.",
+    "You sit at the table. Top is away from you, bottom is toward you, left and right are as you see them.",
+    "Press every fold flat with a fingernail so the crease is sharp."
+  ],
+  "materials": [{"name": "sheet of paper", "kind": "material", "quantity": "1"}],
+  "safety_notes": [],
+  "steps": [
+    {
+      "index": 1,
+      "title": "Make the center crease",
+      "instruction": "Fold the sheet in half the long way, left edge onto right edge, press the crease flat, then unfold it.",
+      "pick_up": "One sheet of paper.",
+      "placement": "Flat on the table in portrait position: the short edges are at the top and bottom, the long edges are at the left and right.",
+      "expected_result": "One open sheet lies flat in portrait position with a single straight crease running from the middle of the top edge to the middle of the bottom edge.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folding the top edge down onto the bottom edge, which puts the crease across the sheet instead of down its middle.", "Leaving the sheet folded instead of opening it again."]
+    },
+    {
+      "index": 2,
+      "title": "Fold the top corners in",
+      "instruction": "Fold the top-left corner in so the top edge lies along the center crease, then fold the top-right corner in the same way.",
+      "pick_up": "The top-left corner of the sheet (where the top edge meets the left edge), then the top-right corner.",
+      "placement": "Each fold starts at the top end of the center crease and runs diagonally down to the side edge. The folded edge lies exactly on the crease; the two folded edges touch each other without overlapping.",
+      "expected_result": "The top of the sheet is a pointed triangle made of two folded flaps. The flaps meet along the center crease with no gap and no overlap, and the paper below the triangle is still full width.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folded edges that stop short of the crease, leaving a gap, or cross it.", "Folding the two corners by different amounts, which makes the plane lopsided."]
+    },
+    {
+      "index": 3,
+      "title": "Fold the slanted edges in",
+      "instruction": "Fold the left slanted edge in so it lies along the center crease, then fold the right slanted edge in the same way.",
+      "pick_up": "The long slanted edge on the left (the edge of the left flap), then the one on the right.",
+      "placement": "Each fold starts at the tip of the triangle at the top and runs down to the side edge of the sheet. The folded edge lies on the center crease.",
+      "expected_result": "The top of the sheet is a narrower, sharper point. Two folded flaps meet at the center crease with no gap, and the paper below them is still full width.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folds that are not mirror images, which makes the nose bend to one side."]
+    },
+    {
+      "index": 4,
+      "title": "Fold the plane in half",
+      "instruction": "Fold the whole shape in half along the center crease so the folded flaps end up on the outside.",
+      "pick_up": "The whole shape.",
+      "placement": "Fold the left half back over the right half along the center crease, keeping the flaps on the outside, with the nose point at the top.",
+      "expected_result": "A long, narrow triangle lies on the table with the nose at the top. The folded flaps are on the outside, and the edges of both halves line up.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Folding it the other way so the flaps are hidden inside."]
+    },
+    {
+      "index": 5,
+      "title": "Fold the first wing down",
+      "instruction": "Fold the top layer down so its top edge lines up with the bottom edge of the body.",
+      "pick_up": "The top layer of paper, the one facing you.",
+      "placement": "The fold line starts at the nose point and runs straight back to the tail end. The wing's top edge ends up level with the bottom edge of the body.",
+      "expected_result": "One wing is folded down on the front side. The wing's long edge lines up with the bottom edge of the body, and the nose point is still sharp.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["A fold line that does not start at the nose, which makes the wing slanted."]
+    },
+    {
+      "index": 6,
+      "title": "Fold the second wing and open both wings",
+      "instruction": "Turn the plane over, fold the other wing down the same way, then lift both wings up so they stick out level.",
+      "pick_up": "The plane, turned over so the unfolded side faces you.",
+      "placement": "Make the same fold as in step 5 so the two wings are the same width, then open both wings until they stick straight out to the left and right of the body.",
+      "expected_result": "Two matching wings stick out level on both sides of the central body. From the front the plane looks like a flat T, with both wings the same width.",
+      "materials_used": ["sheet of paper"],
+      "common_mistakes": ["Wings of different widths.", "Wings left pointing down instead of out to the sides."]
+    }
+  ]
+}

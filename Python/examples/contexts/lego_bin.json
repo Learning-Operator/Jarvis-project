@@ -1,0 +1,108 @@
+{
+  "available_parts": [
+    {
+      "kind": "plate_2x6",
+      "attributes": {
+        "color": "red"
+      },
+      "count": 1
+    },
+    {
+      "kind": "plate_2x4",
+      "attributes": {
+        "color": "red"
+      },
+      "count": 2
+    },
+    {
+      "kind": "brick_1x2",
+      "attributes": {
+        "color": "red"
+      },
+      "count": 2
+    },
+    {
+      "kind": "brick_2x4",
+      "attributes": {
+        "color": "white"
+      },
+      "count": 4
+    },
+    {
+      "kind": "brick_2x2",
+      "attributes": {
+        "color": "white"
+      },
+      "count": 2
+    },
+    {
+      "kind": "brick_2x2",
+      "attributes": {
+        "color": "blue"
+      },
+      "count": 2
+    },
+    {
+      "kind": "brick_2x4",
+      "attributes": {
+        "color": "blue"
+      },
+      "count": 2
+    },
+    {
+      "kind": "plate_2x2",
+      "attributes": {
+        "color": "yellow"
+      },
+      "count": 1
+    },
+    {
+      "kind": "brick_2x2",
+      "attributes": {
+        "color": "yellow"
+      },
+      "count": 2
+    },
+    {
+      "kind": "plate_1x4",
+      "attributes": {
+        "color": "yellow"
+      },
+      "count": 2
+    },
+    {
+      "kind": "brick_1x2",
+      "attributes": {
+        "color": "dark_bluish_gray"
+      },
+      "count": 2
+    },
+    {
+      "kind": "plate_1x2",
+      "attributes": {
+        "color": "dark_bluish_gray"
+      },
+      "count": 4
+    },
+    {
+      "kind": "brick_2x4",
+      "attributes": {
+        "color": "green"
+      },
+      "count": 3
+    },
+    {
+      "kind": "plate_1x2",
+      "attributes": {
+        "color": "green"
+      },
+      "count": 3
+    }
+  ],
+  "follow_up_answers": {
+    "How big should the plane be?": "About as long as my hand. Nothing fancy."
+  },
+  "completed_steps": [],
+  "camera_observations": [],
+  "constraints": []
+}
