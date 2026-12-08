@@ -81,6 +81,21 @@ class Change:
                 "hole_scores": {k: round(v, 2) for k, v in self.hole_scores.items()}}
 
 
+def change_mask(before, after, threshold=22.0, lightness_weight=0.5, clean=True):
+    import cv2
+
+    b = before.copy()
+    b[:, :, 0] += float(np.median(after[:, :, 0]) - np.median(before[:, :, 0]))   # lighting drift
+    d = after - b
+    d[:, :, 0] *= lightness_weight
+    delta = np.sqrt((d * d).sum(axis=2))
+    mask = (delta > threshold).astype(np.uint8)
+    if clean:
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    return mask, delta
+
+
 class ChangeDetector:
     def __init__(self, grid: BoardGrid, threshold: float = 22.0, min_area: float = 0.25,
                  recent_area: float = 0.15, lightness_weight: float = 0.5, crop_pitch: int = 52,
@@ -158,18 +173,7 @@ class ChangeDetector:
     # ----------------------------------------------------------- internals
 
     def _mask(self, before: np.ndarray, after: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        import cv2
-
-        b = before.copy()
-        b[:, :, 0] += float(np.median(after[:, :, 0]) - np.median(before[:, :, 0]))   # lighting drift
-        d = after - b
-        d[:, :, 0] *= self.lightness_weight
-        delta = np.sqrt((d * d).sum(axis=2))
-        mask = (delta > self.threshold).astype(np.uint8)
-        k = np.ones((3, 3), np.uint8)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-        return mask, delta
+        return change_mask(before, after, self.threshold, self.lightness_weight)
 
     def _blobs(self, mask: np.ndarray, before: np.ndarray, after: np.ndarray, board: np.ndarray) -> List[Blob]:
         import cv2

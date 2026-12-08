@@ -86,6 +86,7 @@ class Step:
     reference: str = ""             # optional: the assembly graph state after this step, as text
     pick_up: str = ""               # optional: the exact part(s) to pick up and how to tell them from similar ones
     placement: str = ""             # optional: where it goes and how it is turned
+    spoken_instruction: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         out = {
@@ -96,7 +97,7 @@ class Step:
             "materials_used": list(self.materials_used),
             "common_mistakes": list(self.common_mistakes),
         }
-        for key in ("pick_up", "placement", "reference"):
+        for key in ("pick_up", "placement", "reference", "spoken_instruction"):
             if getattr(self, key):
                 out[key] = getattr(self, key)
         return out
@@ -146,6 +147,7 @@ class TaskInstructions:
                 reference=_text(s, "reference", where, required=False),
                 pick_up=_text(s, "pick_up", where, required=False),
                 placement=_text(s, "placement", where, required=False),
+                spoken_instruction=_text(s, "spoken_instruction", where, required=False),
             ))
         materials = [Material.from_dict(m, f"materials[{i}].") for i, m in enumerate(_dict_list(d, "materials", ""))]
         meta = d.get("meta") or {}

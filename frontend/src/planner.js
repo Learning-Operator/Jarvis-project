@@ -5,11 +5,11 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 
 const readJson = (response) => response.json().catch(() => ({}));
 
-export async function generatePlan(prompt, signal) {
+export async function generatePlan(prompt, signal, context) {
   const response = await fetch("/api/instructions/generate", {
     method: "POST",
     headers: JSON_HEADERS,
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(context ? { prompt, context } : { prompt }),
     signal,
   });
   const data = await readJson(response);

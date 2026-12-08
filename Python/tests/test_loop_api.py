@@ -136,7 +136,7 @@ class LoopApiTests(unittest.TestCase):
         events, state = self.settle(sid, 0)
         self.assertEqual([e["kind"] for e in events], ["status", "step"])
         self.assertIn("Step 2 of 5", events[1]["text"])
-        self.assertEqual((state["step"], state["looks"], state["seen_status"]), (2, 1, "correct"))
+        self.assertEqual((state["step"], state["looks"], state["seen_status"]), (2, 1, None))
         self.assertEqual(self.judge.frames[0].shape, (120, 160, 3))       # decoded to a real image
 
         events, state = self.settle(sid, 70)

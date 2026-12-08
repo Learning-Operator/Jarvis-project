@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -55,4 +56,6 @@ def serve_pdf(set_id, filename):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    from jarvis_audio.tts import warm_up
+    warm_up()
+    app.run(host="127.0.0.1", port=int(os.environ.get("PORT", "5055")))

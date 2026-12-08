@@ -13,6 +13,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import ssl
+import certifi
 import time
 import urllib.error
 import urllib.request
@@ -104,7 +106,7 @@ def build_request(image: bytes, mime: str, prompt: str) -> Dict[str, Any]:
 def _http_post(url: str, headers: Dict[str, str], body: Dict[str, Any], timeout: float = 90.0) -> Dict[str, Any]:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context(cafile=certifi.where())) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode(errors="replace")[:500]

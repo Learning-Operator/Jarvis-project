@@ -28,7 +28,8 @@ class FakeModel:
 
     def complete(self, prompt, temperature=0.8):
         self.prompts.append(prompt)
-        return json.dumps({"designs": self.replies.pop(0)})
+        reply = self.replies.pop(0)
+        return reply if isinstance(reply, str) else json.dumps({"designs": reply})
 
 
 class DesignerTests(unittest.TestCase):
@@ -69,6 +70,24 @@ class DesignerTests(unittest.TestCase):
             self.assertIn("closed inventory", system)
             self.assertNotIn("Keep it under five minutes", system)
             self.assertIn("Keep it under five minutes", body["contents"][0]["parts"][0]["text"])
+
+    def test_unreadable_draft_retries_with_one_design_and_the_same_constraints(self):
+        model = FakeModel('{"designs": [{"name": "Wall" "steps": []}]}', [GOOD])
+        result = propose_designs(INV, model, constraints="Use red bricks")
+        self.assertEqual([option["name"] for option in result.options], ["Wall"])
+        self.assertIn("Propose up to 1", model.prompts[1])
+        self.assertIn("Use red bricks", model.prompts[1])
+
+    def test_repeated_unreadable_replies_give_a_friendly_note(self):
+        model = FakeModel("invalid", "still invalid")
+        result = propose_designs(INV, model)
+        self.assertEqual(result.options, [])
+        self.assertIn("unreadable build twice", result.notes[0])
+        self.assertEqual(len(model.prompts), 2)
+
+    def test_unreadable_repair_keeps_valid_designs(self):
+        result = propose_designs(INV, FakeModel([GOOD, FLOATING], '{"designs": ['))
+        self.assertEqual([option["name"] for option in result.options], ["Wall"])
 
     def test_nothing_valid_gives_a_note(self):
         res = propose_designs(INV, FakeModel([FLOATING], [FLOATING]), n=2)

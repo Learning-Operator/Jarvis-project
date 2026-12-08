@@ -74,7 +74,7 @@ def parse_designs(text: str) -> List[Dict[str, Any]]:
     except json.JSONDecodeError as exc:
         raise ValueError(f"the model did not return valid JSON ({exc.msg})") from None
     if isinstance(data, dict):
-        data = data.get("designs", [])
+        data = data.get("designs")
     if not isinstance(data, list):
         raise ValueError("expected a list of designs")
     return [d for d in data if isinstance(d, dict)]
@@ -131,12 +131,27 @@ def propose_designs(inventory: Sequence[InventoryItem], recognizer, n: int = 4,
     complete = recognizer.complete
     if isinstance(recognizer, GeminiRecognizer):
         complete = partial(complete, system_instruction=DESIGN_SYSTEM_INSTRUCTION)
-    drafts = parse_designs(complete(design_prompt(inventory, n, adapter, constraints=constraints)))
+    try:
+        drafts = parse_designs(complete(design_prompt(inventory, n, adapter, constraints=constraints)))
+    except ValueError:
+        retry = design_prompt(inventory, 1, adapter, constraints=constraints)
+        try:
+            drafts = parse_designs(complete(
+                retry + "\nThe previous response was unreadable. Return one short, complete JSON design, "
+                "or an empty designs array if nothing fits.", temperature=0.2))
+        except ValueError:
+            result.notes.append("The model returned an unreadable build twice. Try generating again.")
+            return result
     good, bad = _evaluate(drafts, inventory, "gen", 1, adapter)
     for _ in range(repair_rounds):
         if not bad or len(good) >= n:
             break
-        fixed = parse_designs(complete(repair_prompt(inventory, bad, adapter, constraints=constraints), temperature=0.4))
+        try:
+            fixed = parse_designs(complete(repair_prompt(inventory, bad, adapter, constraints=constraints), temperature=0.4))
+        except ValueError:
+            if not good:
+                result.notes.append("The model returned an unreadable repair. Try generating again.")
+            break
         g2, bad = _evaluate(fixed, inventory, "gen", len(drafts) + 1 + len(good), adapter)
         good += g2
     result.rejected = max(0, len(drafts) - len(good))   # drafts that never became valid
@@ -152,6 +167,6 @@ def propose_designs(inventory: Sequence[InventoryItem], recognizer, n: int = 4,
                                "build": build.to_dict()})
         if len(result.options) >= n:
             break
-    if not result.options:
+    if not result.options and not result.notes:
         result.notes.append("No proposed design fit the available parts, project constraints, and build checks.")
     return result

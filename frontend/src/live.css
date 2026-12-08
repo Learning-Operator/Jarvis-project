@@ -9,8 +9,8 @@
   padding-top: 22px; border-top: 1px solid var(--line);
 }
 .lv-camera { position: sticky; top: 20px; }
-.lv-frame { aspect-ratio: 4 / 3; display: grid; place-items: center; }
-.lv-frame video { height: 100%; object-fit: cover; }
+.lv-frame { position: relative; display: grid; place-items: center; }
+.lv-frame video { width: 100%; height: auto; object-fit: contain; }
 .lv-frame.off video { visibility: hidden; position: absolute; }
 .lv-correction { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .lv-correction rect { fill: rgba(255, 107, 87, .12); stroke: var(--coral); stroke-width: 4; vector-effect: non-scaling-stroke; animation: lv-pulse 1.2s ease-in-out 3; }
@@ -59,3 +59,14 @@
   .lv-work { grid-template-columns: 1fr; }
   .lv-camera { position: static; }
 }
+
+.lv-calibration-image { position: relative; cursor: crosshair; }
+.lv-calibration-image img { display: block; width: 100%; }
+.lv-calibration-point { position: absolute; transform: translate(-50%, -50%); background: #ffe66b; color: #161616; border: 2px solid #161616; border-radius: 50%; padding: 4px; pointer-events: none; font-size: 12px; }
+.lv-calibration button { margin: 8px 8px 8px 0; }
+.lv-correction-box { position: absolute; border: 3px solid #ff6655; pointer-events: none; box-sizing: border-box; }
+
+.lv-guide-controls { display:flex; gap:5px; padding:4px 0; }
+.lv-guide-controls button { background:#141414; color:#bdbdbd; border:1px solid #333; border-radius:4px; padding:4px 7px; font:inherit; font-size:10px; cursor:pointer; }
+.lv-guide-controls button[aria-pressed="true"] {color:white;border-color:#999;}
+.lv-guide-action {font-size:10px;line-height:1.4;color:#ddd;margin:5px 0;}

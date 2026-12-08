@@ -1,13 +1,16 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Viewer from "./Viewer.jsx";
 import { pretty } from "./paint.js";
 import { partName, placeText } from "./describe.js";
 import CheckWork from "./CheckWork.jsx";
+import LivePanel from "./LivePanel.jsx";
+import { planFromBuild } from "./live.js";
 
 const readableInstruction = (instruction) =>
   instruction.replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/gi, (identifier) => identifier.replaceAll("_", " "));
 
 export default function Walkthrough({ build, onBack, photoUrl, sightings = [] }) {
+  const livePlan = useMemo(() => planFromBuild(build), [build]);
   const [i, setI] = useState(0);
   const [before, setBefore] = useState(false);
   const steps = build.steps;
@@ -119,6 +122,7 @@ export default function Walkthrough({ build, onBack, photoUrl, sightings = [] })
           </nav>
         </div>
       </div>
+      <LivePanel plan={livePlan} build={build} />
     </div>
   );
 }

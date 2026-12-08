@@ -104,6 +104,21 @@ class OllamaStepJudge:
                            "output_tokens": int(reply.get("eval_count") or 0)}
         return parse_judgement(text)
 
+    def judge_sequence(self, previous, frame, plan, step):
+        before, _ = encode_frame(previous)
+        image, _ = encode_frame(frame)
+        prompt = judge_prompt(plan, step) + "\nTwo chronological images follow: earlier, then current. Judge the current state and describe what changed."
+        body = self.request(image, prompt)
+        body["messages"][0]["images"].insert(0, base64.b64encode(before).decode("ascii"))
+        reply = self._transport(f"{self.host}/api/chat", body)
+        try:
+            text = reply["message"]["content"]
+        except (KeyError, TypeError):
+            raise OllamaError("Ollama did not return a usable visual check") from None
+        self.last_usage = {"input_tokens": int(reply.get("prompt_eval_count") or 0),
+                           "output_tokens": int(reply.get("eval_count") or 0)}
+        return parse_judgement(text)
+
 
 class OllamaClient:
     """The local vision model with the same two calls as the Gemini and OpenAI clients, so it can

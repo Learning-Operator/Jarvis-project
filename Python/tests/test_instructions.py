@@ -75,7 +75,7 @@ class FormatTests(unittest.TestCase):
         self.assertEqual(set(schema["properties"]) - {"meta"}, set(TaskInstructions.from_dict(json.loads(GOOD)).to_dict()))
         step_props = set(schema["properties"]["steps"]["items"]["properties"])
         # "reference", "pick_up" and "placement" are optional and written only when set, like "meta"
-        optional = {"reference", "pick_up", "placement"}
+        optional = {"reference", "pick_up", "placement", "spoken_instruction"}
         self.assertEqual(step_props - optional, set(TaskInstructions.from_dict(json.loads(GOOD)).steps[0].to_dict()))
 
     def test_llm_schema_drops_code_filled_fields(self):

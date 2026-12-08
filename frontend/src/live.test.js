@@ -27,7 +27,7 @@ test("advice says who wrote it, and a camera-triggered one is marked as a fix", 
 });
 
 test("only what the user needs to hear is spoken", () => {
-  assert.equal(spokenText(ev(1, "step", "Step 1 of 5: Fold.")), "Step 1 of 5: Fold.");
+  assert.equal(spokenText(ev(1, "step", "Step 1 of 5: Fold.")), "Fold.");
   assert.equal(spokenText(ev(2, "advice", "Turn it.")), "Turn it.");
   assert.equal(spokenText(ev(3, "note", "Safety: Hot.")), "Safety: Hot.");
   assert.equal(spokenText(ev(4, "note", "You will need: paper.")), "");
@@ -87,7 +87,7 @@ test("requests go to the loop API and server errors are passed on", async (t) =>
   });
   await startSession({ title: "T" });
   assert.equal(calls[0].url, "/api/loop/sessions");
-  assert.deepEqual(JSON.parse(calls[0].options.body), { plan: { title: "T" } });
+  assert.deepEqual(JSON.parse(calls[0].options.body), { plan: { title: "T" }, quiet_mode:false, start_step:1, start_paused:false });
 
   await sendFrame("abc", new Blob(["x"]), true);
   assert.equal(calls[1].url, "/api/loop/sessions/abc/frame");
@@ -101,4 +101,8 @@ test("requests go to the loop API and server errors are passed on", async (t) =>
 test("an unreachable server is explained", async (t) => {
   t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed"); });
   await assert.rejects(startSession({}), /Cannot reach the Jarvis server/);
+});
+
+test("temporary visual service failures stay silent", () => {
+  assert.equal(spokenText({kind: "warning", source: "vision unavailable", text: "Retrying automatically"}), "");
 });

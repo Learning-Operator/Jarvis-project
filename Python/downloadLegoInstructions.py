@@ -9,8 +9,6 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 # Ertan has api key until we set up gh workflow
 BRICKSET_KEY = os.environ.get("BRICKSET_API_KEY") or os.environ.get("BRICKSET_KEY")
-if not BRICKSET_KEY:
-    raise RuntimeError("BRICKSET_API_KEY is not set. Add it to the project .env file.")
 
 API_URL = "https://brickset.com/api/v3.asmx/getInstructions2"
 
@@ -22,6 +20,8 @@ def normalize_set_id(set_id: str) -> str:
 
 
 def find_instruction_urls(set_id: str) -> list[dict]:
+    if not BRICKSET_KEY:
+        raise RuntimeError("BRICKSET_API_KEY is not set. Add it to the project .env file.")
     try:
         resp = requests.get(
             API_URL,

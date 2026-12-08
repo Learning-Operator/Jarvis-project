@@ -101,7 +101,7 @@ class PlanTests(unittest.TestCase):
         got = parse_judgement('```json\n{"state": "Mistake", "confidence": "0.8", "seen": "a sheet", '
                               '"problem": " folded wrong ", "fix": null}\n```')
         self.assertEqual(got, {"state": "mistake", "confidence": 0.8, "seen": "a sheet",
-                               "problem": "folded wrong", "fix": None})
+                               "problem": "folded wrong", "fix": None, "step_action":"stay"})
         self.assertEqual(parse_judgement('{"state": "finished", "confidence": 7}')["state"], "unclear")
         self.assertEqual(parse_judgement('{"state": "done", "confidence": 7}')["confidence"], 1.0)
         self.assertEqual(parse_judgement('{"state": "done", "confidence": "high"}')["confidence"], 0.0)
