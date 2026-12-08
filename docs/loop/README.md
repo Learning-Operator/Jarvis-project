@@ -258,6 +258,17 @@ parts (boxes, which it does well), and decide gaps, sides and distances in code 
 breadboard check does from holes. qwen3-vl:8b is not usable for live checks through Ollama as is (it thinks).
 OpenAI and Gemini have not been timed yet (no key on this machine).
 
+**Built: the layout judge** (`jarvis_loop/layout.py`, `JARVIS_JUDGE_LAYOUT=1`, any provider). Each step's
+expected result becomes a few checks between named parts ("red block touching blue block, on its right"),
+worked out once per step by the model as text (or read from `plan.meta["layout_checks"]`), ahead of time in
+web sessions. Each look asks the model only where the parts are; code decides the checks and words the fix.
+Steps with no layout to check (a fold) go to the usual judge.
+
+With qwen2.5vl:7b on the demo frames: 20 of 20 states right over four runs (empty, blue placed, red not yet,
+red with a gap, red touching); the gap comes back as "There is a gap between the red block and the blue block.
+Slide the red block left until it touches the blue block." Per look 2.6-3.3 s; working out the checks
+2.5 s per step, once. Try it: `python -m jarvis_loop.scenedemo --judge ollama --layout`.
+
 ## How to test (Ertan)
 
 **1. Unit tests and the synthetic demo** (no camera, model or key):
@@ -283,6 +294,7 @@ ollama run qwen2.5vl:7b "hi"      # loads it once; the judge keeps it loaded (ke
 JARVIS_JUDGE_PROVIDER=ollama      # who looks at photos: ollama | openai | gemini
 JARVIS_VISION_MODEL=qwen2.5vl:7b  # the Ollama tag you pulled
 JARVIS_JUDGE_CROP=1               # judge the hole-labelled crop of the change (optional)
+JARVIS_JUDGE_LAYOUT=1             # the model only finds parts; code checks where they are (jarvis_loop.layout)
 JARVIS_RECOGNIZER=ollama          # who names the parts in a photo (/api/vision/recognize, sizes, designs):
                                   # gemini (default) | ollama (same JARVIS_VISION_MODEL) | openai
 OLLAMA_HOST=http://localhost:11434

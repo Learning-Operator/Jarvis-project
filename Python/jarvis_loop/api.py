@@ -137,6 +137,8 @@ class Session:
         if background_judging:
             from .background import JudgeRunner
             runner = JudgeRunner(self._deliver, _executor)
+            if hasattr(judge, "prepare"):       # the layout judge works out each step's checks ahead
+                _executor.submit(judge.prepare, plan)
         # The scene watcher already keeps the model from looking at an unchanged view, so a change
         # right after a look is judged within a second instead of waiting out the usual 4 s.
         watching = getattr(fast, "crop_kind", None) == "scene"

@@ -4,6 +4,7 @@
     python -m jarvis_loop.scenedemo --judge ollama         # local Qwen-VL (JARVIS_VISION_MODEL, OLLAMA_HOST)
     python -m jarvis_loop.scenedemo --judge openai         # OPENAI_API_KEY, OPENAI_MODEL
     python -m jarvis_loop.scenedemo --judge gemini --save out/ --log demo.jsonl
+    python -m jarvis_loop.scenedemo --judge ollama --layout   # the model finds parts, code checks positions
 
 Two steps on a mat seen from above: a blue block in the top-left corner, then a red block touching the
 blue one's right side. The red block is first put down a hand's width too far right, then pushed over.
@@ -90,10 +91,19 @@ class _Timed:
         self.inner, self.name = judge, getattr(judge, "name", "judge")
         self.use_crop = getattr(judge, "use_crop", False)
         self.shown: List[Any] = []
+        from .plan import _takes_crop
+        if not _takes_crop(judge):          # e.g. the layout judge: whole frames only, so offer no crop
+            self.judge = self._whole_frame  # type: ignore[method-assign]
+
+    def _whole_frame(self, frame: Any, plan: Any, step: int) -> Dict[str, Any]:
+        return self.judge_any(frame, plan, step, False)
 
     def judge(self, frame: Any, plan: Any, step: int, crop: Any = False) -> Dict[str, Any]:
+        return self.judge_any(frame, plan, step, crop)
+
+    def judge_any(self, frame: Any, plan: Any, step: int, crop: Any) -> Dict[str, Any]:
         t0 = time.perf_counter()
-        verdict = self.inner.judge(frame, plan, step, crop=crop)
+        verdict = self.inner.judge(frame, plan, step, crop=crop) if crop else self.inner.judge(frame, plan, step)
         ms = round((time.perf_counter() - t0) * 1000)
         usage = getattr(self.inner, "last_usage", None) or {}
         tokens = f", {usage.get('input_tokens', 0)} in / {usage.get('output_tokens', 0)} out tokens" if usage else ""
@@ -117,6 +127,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="A misplaced part caught during its step, on synthetic frames.")
     ap.add_argument("--judge", default="scripted", choices=["scripted", "ollama", "openai", "gemini"])
     ap.add_argument("--model", help="model name for the judge (default: the provider's setting)")
+    ap.add_argument("--layout", action="store_true",
+                    help="the model only finds the parts; code checks where they are (jarvis_loop.layout)")
     ap.add_argument("--save", help="write the settled frames and what the model was shown to this folder")
     ap.add_argument("--log", help="write every event to this JSON-lines file")
     args = ap.parse_args(argv)
@@ -130,9 +142,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         except ImportError:
             pass
         from .providers import make_step_judge
-        inner = make_step_judge(args.model, provider=args.judge)
-    judge = _Timed(inner)
+        inner = make_step_judge(args.model, provider=args.judge, layout=args.layout or None)
     plan = TaskInstructions.from_dict(PLAN)
+    if hasattr(inner, "prepare"):            # the layout judge works out each step's checks once, up front
+        t0 = time.perf_counter()
+        inner.prepare(plan)
+        print(f"Worked out the layout checks for {len(plan.steps)} steps in {round((time.perf_counter() - t0) * 1000)} ms.")
+    judge = _Timed(inner)
     pipeline = PlanPipeline(plan, judge, gate=FrameGate(still_frames=3), fast=SceneWatcher(), min_interval=0.0)
 
     def show(event: Any) -> None:
