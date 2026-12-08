@@ -185,11 +185,15 @@ def extract_json(text: str) -> Dict[str, Any]:
 
 
 def generate_instructions(user_prompt: str, backend: Any, max_retries: int = 2,
-                          context: PlanningContext | None = None) -> TaskInstructions:
+                          context: PlanningContext | None = None, critique: bool = False) -> TaskInstructions:
     """``context``: what is known about the person and their workspace (the parts they have, their
-    answers to follow-up questions, steps already done, what the camera saw). See context.py."""
+    answers to follow-up questions, steps already done, what the camera saw). See context.py.
+
+    ``critique``: after a valid plan, check it (critique.py) and repair it once if it skips an action,
+    uses a part the user does not have, or is vague. Costs one or two more model calls; never loses the plan."""
     prompt = clean_prompt(user_prompt)
     messages = build_messages(prompt, context)
+    base_messages = messages
     schema = llm_schema()
     last_error: Exception | None = None
     attempts_allowed = max_retries + 1
@@ -213,5 +217,9 @@ def generate_instructions(user_prompt: str, backend: Any, max_retries: int = 2,
         }
         if context is not None and context.to_prompt_text():
             result.meta["context"] = context.to_dict()
+        if critique and not result.needs_clarification:
+            from .critique import review_and_repair  # imported here: critique.py imports this module
+
+            result = review_and_repair(result, backend, base_messages, context)
         return result
     raise GenerationError(f"no valid plan after {attempts_allowed} attempt(s); last problem: {last_error}")

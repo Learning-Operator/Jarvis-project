@@ -17,6 +17,7 @@ from typing import List, Optional
 
 from .backends import BackendError, ScriptedBackend, make_backend
 from .context import PlanningContext
+from .critique import critique_enabled
 from .generator import GenerationError, generate_instructions
 from .preflight import run_preflight
 
@@ -40,6 +41,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--model", help="model name (default: JARVIS_LLM_MODEL or qwen3.5:9b)")
     ap.add_argument("--base-url", help="server URL (default: JARVIS_LLM_BASE_URL or local Ollama)")
     ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--critique", action=argparse.BooleanOptionalAction, default=None,
+                    help="review the plan and repair it once (default: on, unless JARVIS_PLAN_CRITIQUE=0)")
     ap.add_argument("--context", type=Path, help="JSON file: available_parts, follow_up_answers, completed_steps, "
                                                  "camera_observations, constraints (see jarvis_instructions/context.py)")
     args = ap.parse_args(argv)
@@ -57,7 +60,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ap.error("give a request, or use --check")
     try:
         context = PlanningContext.from_dict(json.loads(args.context.read_text())) if args.context else None
-        plan = generate_instructions(" ".join(args.prompt), backend, max_retries=args.retries, context=context)
+        plan = generate_instructions(" ".join(args.prompt), backend, max_retries=args.retries, context=context,
+                                     critique=critique_enabled(args.critique))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"Could not read the context file: {exc}", file=sys.stderr)
         return 2

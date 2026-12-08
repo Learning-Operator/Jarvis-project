@@ -9,6 +9,9 @@ POST /api/instructions/generate   {"prompt": "help me replace a bike inner tube"
     "context" is optional (see jarvis_instructions.context): the parts the user has (the "items" that
     /api/vision/recognize returns), their answers to follow-up questions, steps done, what the camera saw.
     A context of the wrong shape is a 400 that names the field.
+    "critique" (true or false) turns the review-and-repair pass on or off for this request; without it the
+    server default applies (on, unless the environment variable JARVIS_PLAN_CRITIQUE is 0). The pass adds
+    one or two model calls and the outcome is in meta.critique.
     200: a TaskInstructions object (schemas/task_instructions.schema.json). If
          "needs_clarification" is true, show clarifying_questions and call again with the
          user's fuller answer.
@@ -35,6 +38,7 @@ from flask import Blueprint, jsonify, request
 
 from .backends import BackendError, make_backend
 from .context import PlanningContext
+from .critique import critique_enabled
 from .generator import GenerationError, generate_instructions
 from .models import TaskInstructions
 
@@ -75,9 +79,10 @@ def _load_example(path: Path) -> TaskInstructions:
     return plan
 
 
-def plan_request(prompt: Any, backend: Any, context: Optional[PlanningContext] = None) -> TaskInstructions:
+def plan_request(prompt: Any, backend: Any, context: Optional[PlanningContext] = None,
+                 critique: bool = False) -> TaskInstructions:
     """The circuit designer for wiring/Arduino requests, the normal planner for everything else
-    (and whenever the circuit designer declines or fails). ``context`` goes to the normal planner."""
+    (and whenever the circuit designer declines or fails). ``context`` and ``critique`` go to the normal planner."""
     if circuit_planner is not None and isinstance(prompt, str):
         from jarvis_circuit.plan import looks_like_circuit
         if looks_like_circuit(prompt):
@@ -90,7 +95,7 @@ def plan_request(prompt: Any, backend: Any, context: Optional[PlanningContext] =
                 plan = None
             if plan is not None:
                 return plan
-    return generate_instructions(prompt, backend, context=context)
+    return generate_instructions(prompt, backend, context=context, critique=critique)
 
 
 @instructions_bp.post("/generate")
@@ -100,7 +105,10 @@ def generate():
         return jsonify({"error": 'JSON body with a "prompt" field required'}), 400
     try:
         context = PlanningContext.from_dict(payload["context"]) if payload.get("context") is not None else None
-        plan = plan_request(payload["prompt"], backend_factory(), context)
+        wanted = payload.get("critique")
+        if wanted is not None and not isinstance(wanted, bool):
+            raise ValueError("critique: expected true or false")
+        plan = plan_request(payload["prompt"], backend_factory(), context, critique_enabled(wanted))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except GenerationError as exc:
