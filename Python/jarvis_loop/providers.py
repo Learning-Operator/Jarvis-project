@@ -11,6 +11,8 @@ Step judge (who looks at the photo for plan steps), see ``make_step_judge``:
 
     JARVIS_JUDGE_PROVIDER=ollama|openai|gemini   if set, decides; otherwise the main provider
     JARVIS_JUDGE_CROP=1                          judge the labelled crop of the change, not the frame
+    JARVIS_JUDGE_LAYOUT=1                        the model only finds the parts; code checks where they are
+                                                 (``layout.LayoutJudge``); steps without layout use the usual judge
 """
 from __future__ import annotations
 
@@ -67,11 +69,25 @@ def judge_crop() -> bool:
     return (os.environ.get("JARVIS_JUDGE_CROP") or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def judge_layout() -> bool:
+    return (os.environ.get("JARVIS_JUDGE_LAYOUT") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def make_step_judge(model: Optional[str] = None, provider: Optional[str] = None,
-                    crop: Optional[bool] = None, timeout: float = 30.0) -> Any:
+                    crop: Optional[bool] = None, timeout: float = 30.0, layout: Optional[bool] = None) -> Any:
     """The judge for plan steps. Raises RuntimeError when the provider has no key (Ollama needs none)."""
     provider = provider or judge_provider()
     crop = judge_crop() if crop is None else crop
+    if judge_layout() if layout is None else layout:
+        from .layout import LayoutJudge
+
+        if provider == "ollama":
+            from .ollama import OllamaClient
+            client: Any = OllamaClient(model=model, num_predict=400)
+        else:
+            client = make_client(model, timeout=timeout, provider=provider)
+        fallback = make_step_judge(model, provider, crop, timeout, layout=False)
+        return LayoutJudge(client=client, fallback=fallback)
     if provider == "ollama":
         from .ollama import OllamaStepJudge
 
@@ -81,5 +97,5 @@ def make_step_judge(model: Optional[str] = None, provider: Optional[str] = None,
     return GeminiStepJudge(client=make_client(model, timeout=timeout, provider=provider), model=model, use_crop=crop)
 
 
-__all__ = ["main_provider", "make_client", "judge_provider", "judge_crop", "make_step_judge",
+__all__ = ["main_provider", "make_client", "judge_provider", "judge_crop", "judge_layout", "make_step_judge",
            "MAIN_PROVIDERS", "JUDGE_PROVIDERS"]

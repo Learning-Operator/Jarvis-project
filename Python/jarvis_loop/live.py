@@ -160,6 +160,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="microphone loudness below this counts as silence; raise it in a noisy room")
     ap.add_argument("--board-corners", help='breadboard: image x,y of holes a1, aN, jN, j1, e.g. "102,88 530,80 538,300 98,310"')
     ap.add_argument("--board", dest="board_file", help="breadboard: a board JSON saved with --save-board")
+    ap.add_argument("--no-watch", action="store_true",
+                    help="plans: judge whole frames on every settle instead of what changed (jarvis_loop.scene)")
     ap.add_argument("--board-type", help="breadboard_half (default), breadboard_full or breadboard_mini")
     ap.add_argument("--save-board", help="write the board corners to this JSON file, to reuse with --board")
     args = ap.parse_args(argv)
@@ -297,17 +299,22 @@ def make_judge(model: Optional[str] = None) -> Any:
 
 
 def make_fast(args: argparse.Namespace, plan: Any) -> Any:
-    """The fast board check when a board was given and the plan is a breadboard circuit, else None."""
+    """The fast board check when a board was given and the plan is a breadboard circuit; otherwise the
+    scene watcher (what changed in the view, for any task) unless --no-watch."""
+    from .scene import SceneWatcher
+
     meta_circuit = (getattr(plan, "meta", None) or {}).get("circuit") or {}
     grid = load_board(args, meta_circuit.get("board") if isinstance(meta_circuit, dict) else None)
+    watcher = None if getattr(args, "no_watch", False) else SceneWatcher()
     if grid is None:
-        return None
+        return watcher
     from .fastcheck import FastChecker
 
     fast = FastChecker.for_plan(plan, grid)
     if fast is None:
         print("Warning: --board given, but this plan has no breadboard circuit; the board check is off.",
               file=sys.stderr)
+        return watcher
     return fast
 
 

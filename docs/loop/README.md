@@ -198,14 +198,76 @@ settled frame → board.BoardGrid (holes ↔ pixels, from 4 corner holes)
 **The 1.5 s budget.** Processing from the settled frame to the event takes tens of milliseconds on
 synthetic frames (see `python -m jarvis_loop.fastdemo`); that is not a camera measurement. Most of the
 budget goes to noticing that the board is still: `FrameGate` needs `still_frames` quiet frames. The page
-sends one frame a second with `still_frames=2`, about 2 s before any check, which is over budget; at
-4 frames a second (`FRAME_EVERY_MS` = 250) it is about 0.5 s. The terminal runner reads the camera at
+sends four frames a second (`FRAME_EVERY_MS` = 250, never two requests at once) with `still_frames=3`,
+about 0.75 s before a check (it was one a second with `still_frames=2`, about 2 s, over budget). The terminal runner reads the camera at
 its own rate (30 fps: 5 still frames ≈ 0.17 s).
 
 **Limits.** A reversed LED cannot be seen from straight above (the dome hides the legs), so "flip the
 LED" is only said when an observation says which leg is where. Removed parts, parts the step does not
 place and non-build steps (upload, test) go to the model. Only the synthetic frames in the tests have
 been checked; nothing has been run on a real camera, real Ollama or real photos yet.
+
+## What changed in the view (any task)
+
+For plans that are not a mapped breadboard (paper folding, LEGO, furniture, anything), the scene
+watcher (`jarvis_loop/scene.py`) finds what changed in the camera view and hands it to the vision model.
+It is on by default in web sessions (`"watch": false` turns it off) and in `live --plan` (`--no-watch`).
+
+```
+settled frame → scene.SceneWatcher (LAB difference with the last look and with the step's start, a few ms)
+              → nothing changed since the last look → the model is not asked
+              → the model sees one picture: the whole view with the change boxed in yellow,
+                then that area at the step's start and now, zoomed
+              → a mistake comes back as problem + fix, spoken as is, with correction.box
+              → the live page outlines the box on the camera view
+```
+
+- **Fewer, faster looks.** The model is asked only when the view changed, so the usual 4 s between
+  looks drops to 1 s in web sessions: a part put down right after a look is judged at once.
+- **Misplaced parts.** Comparing with the step's start shows each part where it is now; the before panel
+  shows that spot empty. The prompt asks for where the part is and where it should go.
+- **Lighting.** Lightness counts half and is matched first: a light flicker or a cloud is not a change.
+  More than 60% of the view changing (camera bumped) gives no box; the model sees the whole frame.
+- **Try it:** `python -m jarvis_loop.scenedemo` (scripted, no model), or `--judge ollama|openai|gemini`
+  to time a real model on the same frames; `--save out/` writes what the model was shown.
+- **Who names the parts.** `JARVIS_RECOGNIZER=ollama|openai|gemini` picks the model behind
+  `/api/vision/recognize` (and step-check, sizes, designs), so the local Qwen-VL can name parts too.
+
+## Measured: local Qwen vision models (RTX 5080 laptop, 16 GB; Ollama 0.40.21)
+
+Run on 2026-12-07 with the `scenedemo` frames (drawings, 640x480), not photos. Numbers are per call, model warm.
+
+| What | qwen2.5vl:7b | qwen3-vl:8b |
+|---|---|---|
+| Load on first call | 15 s | (similar) |
+| Step check (`judge_prompt`, whole frame) | 3.3-3.5 s, ~1,400 in / 45 out tokens | 6-26 s: it thinks even with `think: false`, 300-2,000 out tokens |
+| Step check on the three-panel change picture | 2.6-2.7 s | 26 s, ran out of tokens |
+| One yes/no question, 6 out tokens | 2.1-2.4 s (the floor: the image always costs ~1,000 tokens, whatever its size) | - |
+| Naming parts (`JARVIS_RECOGNIZER=ollama`) | 3.2-3.6 s, both blocks found with usable boxes | - |
+
+**Accuracy on the misplaced block (80 px gap where the step says "touching").** Both models answered
+"done" with the step prompt, whole frame or change picture, with confidence 1.0: the expected result in the
+prompt wins over what is in the picture. Listing the step's common mistakes as checks first, or describing
+before deciding, did not help. Asked one neutral question with no step text ("is mat visible between the
+blocks?"), qwen2.5vl:7b answered right on both frames; asked three questions at once it got the gap wrong.
+Its part boxes were close to the truth (within ~0.05 of the frame).
+
+**What this means for the live loop.** A 7-8B local model is fast enough (2-3.5 s) but should not be asked
+"is the step done?" with the expected result in front of it. More promising: ask it only to find the step's
+parts (boxes, which it does well), and decide gaps, sides and distances in code from those boxes, as the
+breadboard check does from holes. qwen3-vl:8b is not usable for live checks through Ollama as is (it thinks).
+OpenAI and Gemini have not been timed yet (no key on this machine).
+
+**Built: the layout judge** (`jarvis_loop/layout.py`, `JARVIS_JUDGE_LAYOUT=1`, any provider). Each step's
+expected result becomes a few checks between named parts ("red block touching blue block, on its right"),
+worked out once per step by the model as text (or read from `plan.meta["layout_checks"]`), ahead of time in
+web sessions. Each look asks the model only where the parts are; code decides the checks and words the fix.
+Steps with no layout to check (a fold) go to the usual judge.
+
+With qwen2.5vl:7b on the demo frames: 20 of 20 states right over four runs (empty, blue placed, red not yet,
+red with a gap, red touching); the gap comes back as "There is a gap between the red block and the blue block.
+Slide the red block left until it touches the blue block." Per look 2.6-3.3 s; working out the checks
+2.5 s per step, once. Try it: `python -m jarvis_loop.scenedemo --judge ollama --layout`.
 
 ## How to test (Ertan)
 
@@ -214,7 +276,7 @@ been checked; nothing has been run on a real camera, real Ollama or real photos 
 ```bash
 cd Python
 pip install flask flask-cors python-dotenv requests numpy opencv-python-headless jsonschema
-python -m unittest discover -s tests          # 9 failures in test_capture.PlanTests and test_recognize.ApiTests are on main already
+python -m unittest discover -s tests
 python -m unittest tests.test_loop_board tests.test_loop_change tests.test_loop_fast tests.test_loop_judges tests.test_loop_bench
 python -m jarvis_loop.fastdemo --save demo_frames --log demo.jsonl   # blink_led with two mistakes; frames + labelled crops
 ```
@@ -232,6 +294,9 @@ ollama run qwen2.5vl:7b "hi"      # loads it once; the judge keeps it loaded (ke
 JARVIS_JUDGE_PROVIDER=ollama      # who looks at photos: ollama | openai | gemini
 JARVIS_VISION_MODEL=qwen2.5vl:7b  # the Ollama tag you pulled
 JARVIS_JUDGE_CROP=1               # judge the hole-labelled crop of the change (optional)
+JARVIS_JUDGE_LAYOUT=1             # the model only finds parts; code checks where they are (jarvis_loop.layout)
+JARVIS_RECOGNIZER=ollama          # who names the parts in a photo (/api/vision/recognize, sizes, designs):
+                                  # gemini (default) | ollama (same JARVIS_VISION_MODEL) | openai
 OLLAMA_HOST=http://localhost:11434
 GEMINI_API_KEY=...                # only for the gemini judge and for --gemini advice
 OPENAI_API_KEY=...                # only for the openai judge (JARVIS_MAIN_PROVIDER=openai for advice)
@@ -302,10 +367,12 @@ Write down what failed, the lighting and the camera angle.
 - `MonitorPipeline` drops uncertain frames, so "I can't see the build" is never reported.
 - Plan steps are judged from a single photo with no smoothing over frames, so a wrong "done" is
   possible; `n` and the confidence threshold (0.6) are the safeguards.
+- The scene watcher has been tested on synthetic frames only. It assumes a still camera; a hand
+  still in view when the table settles is boxed as a change.
 - The plan path has been tested with a fake vision model and a stand-in instruction server, not
   yet with real Gemini, real Ollama or a real camera.
 - `FrameGate` measures motion in grayscale. A red brick on a green plate has almost the same
   brightness, so a change with no hand in view (a brick sliding, a color-only change) may not
   re-trigger a check. Placing a brick by hand does trigger it.
 
-Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page · 5 fast breadboard corrections (this). What was fixed along the way: [FIXES.md](FIXES.md).
+Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page · 5 fast breadboard corrections · 6 what changed in the view, for any task (this). What was fixed along the way: [FIXES.md](FIXES.md).

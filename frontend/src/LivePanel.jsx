@@ -7,7 +7,7 @@ import {
 } from "./live.js";
 import CircuitView from "./CircuitView.jsx";
 
-const FRAME_EVERY_MS = 1000; // the server looks only when the table settles; this is just the sampling rate
+const FRAME_EVERY_MS = 250; // the server looks only when the table settles; 4 frames a second lets it notice that in ~0.75 s
 const FRAME_WIDTH = 640;
 
 function readAloud(text) {
@@ -36,6 +36,8 @@ export default function LivePanel({ plan }) {
   const [heardNote, setHeardNote] = useState("");
 
   const videoRef = useRef(null);
+  const frameHeightRef = useRef(0); // height of the frames sent (their width is FRAME_WIDTH): correction boxes use it
+  const [frameHeight, setFrameHeight] = useState(0);
   const canvasRef = useRef(null);
   const logRef = useRef(null);
   const streamRef = useRef(null);
@@ -104,6 +106,10 @@ export default function LivePanel({ plan }) {
       inflightRef.current = true;
       canvas.width = FRAME_WIDTH;
       canvas.height = Math.round((video.videoHeight / video.videoWidth) * FRAME_WIDTH);
+      if (frameHeightRef.current !== canvas.height) {
+        frameHeightRef.current = canvas.height;
+        setFrameHeight(canvas.height);
+      }
       canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
       const lookNow = lookNowRef.current;
       lookNowRef.current = false;
@@ -274,6 +280,7 @@ export default function LivePanel({ plan }) {
         <div className="lv-camera">
           <div className={`vp-frame lv-frame ${cameraOn ? "" : "off"}`}>
             <video ref={videoRef} muted playsInline aria-label="Your camera" />
+            {cameraOn && <CorrectionBox correction={state.correction} frameHeight={frameHeight} />}
             {!cameraOn && <p className="lv-nocam">{finished ? "Camera off: the task is finished." : "Camera off"}</p>}
           </div>
           <canvas ref={canvasRef} hidden />
@@ -354,5 +361,20 @@ export default function LivePanel({ plan }) {
         </div>
       </div>
     </div>
+  );
+}
+
+
+// Outline where Jarvis saw the mistake. The box is in the pixels of the frames sent to the server; the
+// SVG uses the same coordinates and "slice", which crops exactly like the video's object-fit: cover.
+function CorrectionBox({ correction, frameHeight }) {
+  const box = correction && correction.box;
+  if (!box || box.length !== 4 || !frameHeight) return null;
+  const [x0, y0, x1, y1] = box;
+  return (
+    <svg className="lv-correction" viewBox={`0 0 ${FRAME_WIDTH} ${frameHeight}`} preserveAspectRatio="xMidYMid slice"
+         aria-label={correction.say ? `Fix here: ${correction.say}` : "Fix here"} role="img">
+      <rect x={x0} y={y0} width={Math.max(1, x1 - x0)} height={Math.max(1, y1 - y0)} rx="6" />
+    </svg>
   );
 }

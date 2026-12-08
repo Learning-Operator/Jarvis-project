@@ -252,10 +252,10 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.get_json())
         sid = r.get_json()["id"]
         self.assertTrue(r.get_json()["state"]["fast"])
-        for seed in range(3):
+        for seed in range(4):      # the empty board, settled: the step's starting picture
             self.post(sid, self.scene.frame([], seed=seed))
         events = []
-        for seed, parts in enumerate([[{"kind": "resistor", "holes": ["c1", "c7"]}]] * 4):
+        for seed, parts in enumerate([[{"kind": "resistor", "holes": ["c1", "c7"]}]] * 5):  # a hand, then three still frames
             frame = self.scene.frame(parts, seed=10 + seed)
             if seed == 0:
                 cv2.circle(frame, (300, 200), 120, (120, 160, 220), -1)

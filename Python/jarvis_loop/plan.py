@@ -122,13 +122,23 @@ CROP_NOTE = ("The photo is a top-down crop of a breadboard around what just chan
              " in yellow are where the camera thinks the new legs or wire ends are. Use the labels for positions.")
 
 
-def judge_prompt(plan: TaskInstructions, step: int, crop: bool = False) -> str:
+SCENE_CROP_NOTE = ("The image has three panels. Left: the whole workspace now, with a yellow box around the area"
+                   " that changed during this step. Middle: that area when the step started. Right: the same area"
+                   " now, zoomed in. Compare the middle and right panels to see exactly what was added or moved,"
+                   " and use the left panel to judge where it sits relative to everything else. If something is"
+                   " in the wrong place, say where it is and where it should be (left, right, up, down as seen"
+                   " in the image, and how far).")
+
+
+def judge_prompt(plan: TaskInstructions, step: int, crop: Any = False) -> str:
+    """``crop``: False (the whole frame), True or "board" (the hole-labelled breadboard crop) or
+    "scene" (the three-panel picture of what changed, from ``scene.SceneWatcher``)."""
     this = next(s for s in plan.steps if s.index == step)
     done = [f"{s.index}. {s.instruction}" for s in plan.steps if s.index < step]
     nxt = next((s for s in plan.steps if s.index == step + 1), None)
     lines = [
         "You are checking someone's progress on a hands-on task from one photo of their workspace.",
-        *([CROP_NOTE] if crop else []),
+        *([SCENE_CROP_NOTE] if crop == "scene" else [CROP_NOTE] if crop else []),
         f"Task: {plan.title}",
         f"Goal: {plan.goal}",
         "Steps already finished:" if done else "No steps are finished yet.",
@@ -230,8 +240,8 @@ class GeminiStepJudge:
         self.last_usage = dict(getattr(self.client, "last_usage", None) or {})
         return text
 
-    def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: bool = False) -> Dict[str, Any]:
-        """``crop``: the frame is the labelled crop of what changed, not the whole workspace."""
+    def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: Any = False) -> Dict[str, Any]:
+        """``crop``: the frame is a crop of what changed, not the whole workspace (see ``judge_prompt``)."""
         image, mime = encode_frame(frame)
         return parse_judgement(self._ask(image, mime, judge_prompt(plan, step, crop)))
 
@@ -253,6 +263,9 @@ class PlanPipeline:
     confident verdict is published at once, with a spoken ``say`` for mistakes; a change it cannot
     explain goes to the model judge as before (on the labelled crop when the judge has ``use_crop``).
     When nothing changed on the board, the model is not asked. ``min_interval`` limits model calls only.
+    ``fast`` may also be a ``scene.SceneWatcher`` (any task, no board): it never decides, but the model
+    is asked only when the view changed, always sees the three-panel picture of what changed, and a
+    mistake carries ``correction.box`` (where on the frame the change is).
 
     ``runner``: optional ``background.JudgeRunner``. With it, model calls never block ``process``:
     the job runs on a worker and its answer comes back through ``LoopEngine.on_judgement`` (which
@@ -290,6 +303,8 @@ class PlanPipeline:
         self._last_fast_settle = -1     # settle of the latest published fast verdict
         self._pending = False           # a "judge" job is out
         self._confirm_pending = False
+        self._look_box: Optional[List[int]] = None   # where the change was when the model was last asked
+        self._held: Tuple[Any, Any] = (None, None)    # (crop, box) of the settle still waiting for a look
         self.checks = 0                 # how many times the judge has been asked
         self.fast_checks = 0            # how many board checks gave a verdict
 
@@ -308,8 +323,9 @@ class PlanPipeline:
                 self._wanted = settled = True
             elif self.gate.last_motion > self.gate.motion_threshold:
                 self._wanted = False    # things are moving again: wait for the next settle
+                self._held = (None, None)
         started = self.clock()
-        crop, fast_timings = None, {}
+        crop, fast_timings, box = None, {}, None
         if self.fast is not None and (settled or self._forced or self.gate is None):
             self._settle_id += 1
             out = self.fast.check(frame, self.step, self.clock)
@@ -329,6 +345,10 @@ class PlanPipeline:
                 return None
             if out.change is not None:
                 crop = out.change.crop
+                box = getattr(out.change, "box", None)
+            self._held = (crop, box)
+        elif self._wanted:
+            crop, box = self._held      # a settle that waited out min_interval keeps what it found
         if not self._forced:
             if not self._wanted:
                 return None
@@ -340,6 +360,8 @@ class PlanPipeline:
         self._wanted = self.gate is None
         self._last_check = timestamp
         self.checks += 1
+        self._look_box = box if crop is not None else None
+        self._held = (None, None)
         look = self._look(frame, crop, self.step)
         if self.runner is not None:
             from .background import Job
@@ -355,6 +377,9 @@ class PlanPipeline:
     def _look(self, frame: Any, crop: Any, step: int) -> Any:
         """The model call to make, as a function of nothing (so it can run on another thread)."""
         judge, plan = self.judge, self.plan
+        kind = getattr(self.fast, "crop_kind", "board")
+        if crop is not None and kind == "scene" and _takes_crop(judge):
+            return lambda: judge.judge(crop, plan, step, crop="scene")   # it includes the whole view
         if crop is not None and getattr(judge, "use_crop", False):
             return lambda: judge.judge(crop, plan, step, crop=True)
         return lambda: judge.judge(frame, plan, step)
@@ -426,12 +451,17 @@ class PlanPipeline:
             reason = "cannot_tell_from_the_photo"
         elif status != Status.IN_PROGRESS and confidence < self.min_confidence:
             status, reason = Status.UNCERTAIN, "low_confidence_judgement"
-        return StepJudgement(
+        result = StepJudgement(
             build_id=self.build.build_id, step=self.step, status=status, confidence=confidence,
             timestamp=timestamp, reason=reason, domain=PLAN_DOMAIN, seen=verdict.get("seen") or "",
             problem=verdict.get("problem") if status == Status.INCORRECT else None,
             fix=verdict.get("fix") if status == Status.INCORRECT else None,
             source=str(getattr(self.judge, "name", "") or "") or None)
+        if status == Status.INCORRECT and self._look_box is not None:
+            say = " ".join(t.rstrip(".") + "." for t in (result.problem, result.fix) if t) or None
+            result.correction = {"part": None, "pin": None, "seen_at": None, "should_be": None, "say": say,
+                                 "box": list(self._look_box), "confidence": confidence}
+        return result
 
     def _publish(self, result: StepJudgement) -> Optional[StepJudgement]:
         self.last_judgement = result
@@ -457,6 +487,17 @@ class PlanPipeline:
 
 def _ms(seconds: float) -> float:
     return round(seconds * 1000, 1)
+
+
+def _takes_crop(judge: Any) -> bool:
+    """Whether ``judge.judge`` accepts ``crop=`` (the StepJudge protocol does not require it)."""
+    import inspect
+
+    try:
+        params = inspect.signature(judge.judge).parameters
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return "crop" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
 
 
 class ScriptedJudge:
