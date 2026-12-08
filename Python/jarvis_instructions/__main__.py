@@ -5,6 +5,7 @@
     python3 -m jarvis_instructions "anything" --demo             # no LLM server needed
     python3 -m jarvis_instructions --check                       # is the real model working?
     python3 -m jarvis_instructions "..." --model qwen3.5:4b      # try another model
+    python3 -m jarvis_instructions "..." --context bin.json      # the parts you have, your answers, ...
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .backends import BackendError, ScriptedBackend, make_backend
+from .context import PlanningContext
 from .generator import GenerationError, generate_instructions
 from .preflight import run_preflight
 
@@ -38,6 +40,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--model", help="model name (default: JARVIS_LLM_MODEL or qwen3.5:9b)")
     ap.add_argument("--base-url", help="server URL (default: JARVIS_LLM_BASE_URL or local Ollama)")
     ap.add_argument("--retries", type=int, default=2)
+    ap.add_argument("--context", type=Path, help="JSON file: available_parts, follow_up_answers, completed_steps, "
+                                                 "camera_observations, constraints (see jarvis_instructions/context.py)")
     args = ap.parse_args(argv)
     _load_dotenv()
 
@@ -52,7 +56,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.prompt:
         ap.error("give a request, or use --check")
     try:
-        plan = generate_instructions(" ".join(args.prompt), backend, max_retries=args.retries)
+        context = PlanningContext.from_dict(json.loads(args.context.read_text())) if args.context else None
+        plan = generate_instructions(" ".join(args.prompt), backend, max_retries=args.retries, context=context)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"Could not read the context file: {exc}", file=sys.stderr)
+        return 2
     except ValueError as exc:
         print(f"Bad request: {exc}", file=sys.stderr)
         return 2

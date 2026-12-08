@@ -108,9 +108,9 @@ def build_messages(
 
     user_content = f"<request>\n{user_prompt}\n</request>"
 
-    if context is not None:
-        context_json = json.dumps(context.to_dict(), indent=2)
-        user_content += f"\n<context>\n{context_json}\n</context>"
+    text = context.to_prompt_text() if context is not None else ""
+    if text:
+        user_content += f"\n<context>\n{text}\n</context>"
 
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
@@ -136,9 +136,12 @@ def extract_json(text: str) -> Dict[str, Any]:
     return obj
 
 
-def generate_instructions(user_prompt: str, backend: Any, max_retries: int = 2) -> TaskInstructions:
+def generate_instructions(user_prompt: str, backend: Any, max_retries: int = 2,
+                          context: PlanningContext | None = None) -> TaskInstructions:
+    """``context``: what is known about the person and their workspace (the parts they have, their
+    answers to follow-up questions, steps already done, what the camera saw). See context.py."""
     prompt = clean_prompt(user_prompt)
-    messages = build_messages(prompt)
+    messages = build_messages(prompt, context)
     schema = llm_schema()
     last_error: Exception | None = None
     attempts_allowed = max_retries + 1
@@ -160,5 +163,7 @@ def generate_instructions(user_prompt: str, backend: Any, max_retries: int = 2) 
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "attempts": attempt,
         }
+        if context is not None and context.to_prompt_text():
+            result.meta["context"] = context.to_dict()
         return result
     raise GenerationError(f"no valid plan after {attempts_allowed} attempt(s); last problem: {last_error}")
