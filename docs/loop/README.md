@@ -233,6 +233,31 @@ settled frame → scene.SceneWatcher (LAB difference with the last look and with
 - **Who names the parts.** `JARVIS_RECOGNIZER=ollama|openai|gemini` picks the model behind
   `/api/vision/recognize` (and step-check, sizes, designs), so the local Qwen-VL can name parts too.
 
+## Measured: local Qwen vision models (RTX 5080 laptop, 16 GB; Ollama 0.40.21)
+
+Run on 2026-12-07 with the `scenedemo` frames (drawings, 640x480), not photos. Numbers are per call, model warm.
+
+| What | qwen2.5vl:7b | qwen3-vl:8b |
+|---|---|---|
+| Load on first call | 15 s | (similar) |
+| Step check (`judge_prompt`, whole frame) | 3.3-3.5 s, ~1,400 in / 45 out tokens | 6-26 s: it thinks even with `think: false`, 300-2,000 out tokens |
+| Step check on the three-panel change picture | 2.6-2.7 s | 26 s, ran out of tokens |
+| One yes/no question, 6 out tokens | 2.1-2.4 s (the floor: the image always costs ~1,000 tokens, whatever its size) | - |
+| Naming parts (`JARVIS_RECOGNIZER=ollama`) | 3.2-3.6 s, both blocks found with usable boxes | - |
+
+**Accuracy on the misplaced block (80 px gap where the step says "touching").** Both models answered
+"done" with the step prompt, whole frame or change picture, with confidence 1.0: the expected result in the
+prompt wins over what is in the picture. Listing the step's common mistakes as checks first, or describing
+before deciding, did not help. Asked one neutral question with no step text ("is mat visible between the
+blocks?"), qwen2.5vl:7b answered right on both frames; asked three questions at once it got the gap wrong.
+Its part boxes were close to the truth (within ~0.05 of the frame).
+
+**What this means for the live loop.** A 7-8B local model is fast enough (2-3.5 s) but should not be asked
+"is the step done?" with the expected result in front of it. More promising: ask it only to find the step's
+parts (boxes, which it does well), and decide gaps, sides and distances in code from those boxes, as the
+breadboard check does from holes. qwen3-vl:8b is not usable for live checks through Ollama as is (it thinks).
+OpenAI and Gemini have not been timed yet (no key on this machine).
+
 ## How to test (Ertan)
 
 **1. Unit tests and the synthetic demo** (no camera, model or key):
