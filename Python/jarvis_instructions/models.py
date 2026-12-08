@@ -84,6 +84,8 @@ class Step:
     materials_used: List[str] = field(default_factory=list)
     common_mistakes: List[str] = field(default_factory=list)
     reference: str = ""             # optional: the assembly graph state after this step, as text
+    pick_up: str = ""               # optional: the exact part(s) to pick up and how to tell them from similar ones
+    placement: str = ""             # optional: where it goes and how it is turned
 
     def to_dict(self) -> Dict[str, Any]:
         out = {
@@ -94,8 +96,9 @@ class Step:
             "materials_used": list(self.materials_used),
             "common_mistakes": list(self.common_mistakes),
         }
-        if self.reference:
-            out["reference"] = self.reference
+        for key in ("pick_up", "placement", "reference"):
+            if getattr(self, key):
+                out[key] = getattr(self, key)
         return out
 
 
@@ -141,6 +144,8 @@ class TaskInstructions:
                 materials_used=_text_list(s, "materials_used", where),
                 common_mistakes=_text_list(s, "common_mistakes", where),
                 reference=_text(s, "reference", where, required=False),
+                pick_up=_text(s, "pick_up", where, required=False),
+                placement=_text(s, "placement", where, required=False),
             ))
         materials = [Material.from_dict(m, f"materials[{i}].") for i, m in enumerate(_dict_list(d, "materials", ""))]
         meta = d.get("meta") or {}
@@ -193,6 +198,10 @@ class TaskInstructions:
         lines.append("STEPS:")
         for s in self.steps:
             lines.append(f"{s.index}. {s.title}: {s.instruction}")
+            if s.pick_up:
+                lines.append(f"   Pick up: {s.pick_up}")
+            if s.placement:
+                lines.append(f"   Place: {s.placement}")
             lines.append(f"   Expected result: {s.expected_result}")
             if s.common_mistakes:
                 lines.append(f"   Common mistakes: {'; '.join(s.common_mistakes)}")

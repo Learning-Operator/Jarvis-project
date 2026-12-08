@@ -37,7 +37,9 @@
           "index": {"type": "integer", "minimum": 1, "description": "1-based. Code renumbers by position, so a wrong value from the LLM is harmless."},
           "title": {"type": "string"},
           "instruction": {"type": "string", "description": "What the user does in this step. One main action."},
-          "expected_result": {"type": "string", "description": "What a camera should SEE when the step is done correctly."},
+          "expected_result": {"type": "string", "description": "What a camera should SEE when the step is done correctly: the whole build after this step (how many parts, their colors and where they are), not only the part just added."},
+          "pick_up": {"type": "string", "description": "Optional in stored plans, always filled by the planning model. The exact part(s) to pick up, with what tells them apart from similar ones (color, size, stud count, shape). Uses the names in the user's parts list when one is given."},
+          "placement": {"type": "string", "description": "Optional in stored plans, always filled by the planning model. Where the part goes and how it is turned, relative to something already built or visible (front/back/left/right as the user sees it, counted studs or edges, which side faces up)."},
           "materials_used": {"type": "array", "items": {"type": "string"}},
           "common_mistakes": {"type": "array", "items": {"type": "string"}},
           "reference": {"type": "string", "description": "Optional. The assembly graph state after this step, as text. Filled by jarvis_assembly, never by the planning model."}

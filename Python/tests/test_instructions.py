@@ -71,14 +71,46 @@ class FormatTests(unittest.TestCase):
         schema = load_schema()
         self.assertEqual(set(schema["properties"]) - {"meta"}, set(TaskInstructions.from_dict(json.loads(GOOD)).to_dict()))
         step_props = set(schema["properties"]["steps"]["items"]["properties"])
-        # "reference" is optional and written only when set (jarvis_assembly fills it), like "meta"
-        self.assertEqual(step_props - {"reference"}, set(TaskInstructions.from_dict(json.loads(GOOD)).steps[0].to_dict()))
+        # "reference", "pick_up" and "placement" are optional and written only when set, like "meta"
+        optional = {"reference", "pick_up", "placement"}
+        self.assertEqual(step_props - optional, set(TaskInstructions.from_dict(json.loads(GOOD)).steps[0].to_dict()))
 
     def test_llm_schema_drops_code_filled_fields(self):
         s = llm_schema()
         self.assertNotIn("meta", s["properties"])
         self.assertNotIn("schema_version", s["required"])
         self.assertNotIn("reference", s["properties"]["steps"]["items"]["properties"])
+
+    def test_llm_schema_requires_pick_up_and_placement_but_the_stored_schema_does_not(self):
+        step = llm_schema()["properties"]["steps"]["items"]
+        self.assertIn("pick_up", step["required"])
+        self.assertIn("placement", step["required"])
+        stored = load_schema()["properties"]["steps"]["items"]
+        self.assertNotIn("pick_up", stored["required"])
+        self.assertNotIn("placement", stored["required"])
+
+    def test_pick_up_and_placement_are_optional_and_round_trip(self):
+        old = TaskInstructions.from_dict(json.loads(GOOD))
+        self.assertEqual((old.steps[0].pick_up, old.steps[0].placement), ("", ""))
+        self.assertNotIn("pick_up", old.steps[0].to_dict())
+        self.assertNotIn("placement", old.steps[0].to_dict())
+
+        d = json.loads(GOOD)
+        d["steps"][0]["pick_up"] = "the red 2x4 brick"
+        d["steps"][0]["placement"] = "flat on the baseplate, long side left to right"
+        plan = TaskInstructions.from_dict(d)
+        self.assertEqual(plan.steps[0].pick_up, "the red 2x4 brick")
+        again = TaskInstructions.from_dict(plan.to_dict())
+        self.assertEqual(again.steps[0].placement, "flat on the baseplate, long side left to right")
+        text = plan.to_prompt_text()
+        self.assertIn("Pick up: the red 2x4 brick", text)
+        self.assertIn("Place: flat on the baseplate", text)
+
+    def test_pick_up_must_be_text(self):
+        d = json.loads(GOOD)
+        d["steps"][1]["pick_up"] = ["a list"]
+        with self.assertRaisesRegex(InstructionFormatError, r"steps\[1\]\.pick_up"):
+            TaskInstructions.from_dict(d)
 
     def test_examples_validate_against_json_schema_if_available(self):
         try:

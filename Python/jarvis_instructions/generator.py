@@ -84,7 +84,9 @@ def llm_schema() -> Dict[str, Any]:
     for key in ("meta", "schema_version"):
         schema["properties"].pop(key, None)
         schema["required"] = [r for r in schema["required"] if r != key]
-    schema["properties"]["steps"]["items"]["properties"].pop("reference", None)  # filled by jarvis_assembly
+    step = schema["properties"]["steps"]["items"]
+    step["properties"].pop("reference", None)  # filled by jarvis_assembly
+    step["required"] = list(step["required"]) + [k for k in ("pick_up", "placement") if k not in step["required"]]
     return schema
 
 
