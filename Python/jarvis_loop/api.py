@@ -110,8 +110,15 @@ def _make_gate() -> Any:
 
 
 def _transcribe(recording: Any) -> str:
+    data = recording.read()
+    if data[:4] == b"RIFF":
+        from jarvis_audio.speech import transcribe as transcribe_wav
+        from jarvis_vision.gemini import GeminiRecognizer
+        client = GeminiRecognizer()
+        if client.api_key:
+            return transcribe_wav(client, data, "audio/wav")
     from jarvis_vision.audio_narration import transcribe_audio
-    return transcribe_audio(recording)
+    return transcribe_audio(io.BytesIO(data))
 
 
 # Replaceable (tests, another model) without touching the routes.
@@ -125,11 +132,25 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="jarvis-judge")
 
 
 class Session:
-    def __init__(self, plan: TaskInstructions, judge: Any, advisor: Any, gate: Any, fast: Any = None) -> None:
+    def __init__(self, plan: TaskInstructions, judge: Any, advisor: Any, gate: Any, fast: Any = None, capture_interval: Any = None) -> None:
         self.id = uuid.uuid4().hex
         self.plan = plan
         self.judge, self.advisor = judge, advisor
         self.events: List[Dict[str, Any]] = []
+        self.conversation_turn = 0
+        self.client_turn = 0
+        self._state_revision = 0
+        self.geometry_error = ""
+        self.quiet_mode = False
+        self.user_turn_until = 0.0
+        self.paused = False
+        self.pause_reason = None
+        self.advance_requested = False
+        self.geometry_model = None
+        self.geometry_steps = {}
+        self.geometry_batch_running = False
+        self.latest_frame = None
+        self.latest_frame_at = None
         self.delivered = 0          # events[:delivered] have been in an answer
         self.lock = threading.Lock()
         self.started = self.touched = clock()
@@ -137,19 +158,27 @@ class Session:
         if background_judging:
             from .background import JudgeRunner
             runner = JudgeRunner(self._deliver, _executor)
-            if hasattr(judge, "prepare"):       # the layout judge works out each step's checks ahead
-                _executor.submit(judge.prepare, plan)
-        # The scene watcher already keeps the model from looking at an unchanged view, so a change
-        # right after a look is judged within a second instead of waiting out the usual 4 s.
-        watching = getattr(fast, "crop_kind", None) == "scene"
-        self.pipeline = PlanPipeline(plan, judge, gate=gate, fast=fast, runner=runner,
+            if hasattr(judge,"prepare"):
+                _executor.submit(judge.prepare,plan)
+        watching=getattr(fast,"crop_kind",None)=="scene"
+        collector = None
+        if capture_interval is not None:
+            from .collection import FrameCollector
+            collector = FrameCollector(gate, capture_interval)
+        self.pipeline = PlanPipeline(plan, judge, gate=None if collector else gate,
+                                     fast=fast, runner=runner, collector=collector,
+                                     defer_advance=background_judging,
+                                     completion_confirmations=2 if background_judging else 1,
                                      min_interval=1.0 if watching else 4.0)
         self.engine = LoopEngine(self.pipeline, advisor, outputs=[self._record], intro=plan_intro(plan),
-                                 finished_text="Task complete. Nice work!")
+                                 finished_text="Task complete. Nice work!", history_size=20)
 
     def _deliver(self, job: Any, verdict: Any, error: Any) -> None:
         """A background model answer: back into the engine under the session lock."""
         with self.lock:
+            if self.paused or clock()<self.user_turn_until or job.settle_id<self.pipeline._settle_id:
+                self.pipeline.accept(job,None,round(clock()-self.started,2))
+                return
             self.engine.on_judgement(job, verdict, error, round(clock() - self.started, 2))
 
     def unsent(self, before: int) -> List[Dict[str, Any]]:
@@ -159,24 +188,46 @@ class Session:
         return fresh
 
     def _record(self, event: LoopEvent) -> None:
-        self.events.append({"seq": len(self.events) + 1, **event.to_dict()})
+        self.events.append({"seq": len(self.events) + 1, "client_turn":self.client_turn, **event.to_dict()})
 
     def now(self) -> float:
         self.touched = clock()
         return round(self.touched - self.started, 2)
 
     def state(self) -> Dict[str, Any]:
+        self._state_revision += 1
         last = self.pipeline.last_judgement
         return {
             "id": self.id, "title": self.plan.title, "step": self.pipeline.step,
+            "guidance_started":self.engine._started,
+            "revision":self._state_revision,
+            "geometry_building":self.geometry_steps.get(self.pipeline.step,{}).get("status") in ("queued","building"),
+            "geometry_error":self.geometry_steps.get(self.pipeline.step,{}).get("error", ""),
+            "animations_ready":sum(item.get("status")=="ready" for item in self.geometry_steps.values()),
+            "animations_total":len(self.plan.steps),
+            "animation_status":{str(step):item.get("status","idle") for step,item in self.geometry_steps.items()},
+            "quiet_mode":self.quiet_mode,
+            "paused":self.paused,
+            "pause_reason":self.pause_reason,
+            "advance_requested":self.advance_requested,
+            "step_action":"next" if self.pipeline.pending_completion is not None else "stay",
+            "geometry_model":self.geometry_model,
             "total": len(self.plan.steps), "finished": self.pipeline.finished,
             "judge": getattr(self.judge, "name", "vision model"),
             "advisor": getattr(self.advisor, "name", None) if self.advisor is not None else None,
-            "looks": self.pipeline.checks,
+            "looks": self.pipeline.checks + self.pipeline.fast_checks,
+            "verification_reason":getattr(last,"reason",None),
+            "verification_checks":getattr(last,"verification_checks",[]) if last else [],
             "seen": last.seen if last is not None else "",
             "seen_status": last.status.value if last is not None else None,
             "fast": self.pipeline.fast is not None and getattr(self.pipeline.fast, "crop_kind", "board") == "board",
             "watch": getattr(self.pipeline.fast, "crop_kind", None) == "scene",
+            "capture": self.pipeline.collector.state() if self.pipeline.collector else None,
+            "view_hint": getattr(last, "view_hint", None) if last else None,
+            "completion": {"confirmed_views":self.pipeline.completion_count,
+                "required_views":self.pipeline.completion_confirmations,
+                "pending":self.pipeline.pending_completion is not None,
+                "speech":self.pipeline.pending_speech},
             "correction": last.correction if last is not None and last.status.value == "incorrect" else None,
         }
 
@@ -245,9 +296,24 @@ def create_session():
         advisor = advisor_factory() if payload.get("advisor", True) else None
     except RuntimeError:
         advisor = None  # the rules word the advice instead
-    session = Session(plan, judge, advisor, gate_factory(), fast)
+    capture = payload.get("capture")
+    interval = None
+    if capture is not None:
+        try:
+            interval = float(capture["interval_s"])
+            if not 1 <= interval <= 60:
+                raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            return _error("capture.interval_s must be between 1 and 60 seconds", 400)
+    resume_step=payload.get("start_step",1)
+    if type(resume_step) is not int or not 1<=resume_step<=len(plan.steps):
+        return _error("start_step must identify an existing instruction",400)
+    session = Session(plan, judge, advisor, gate_factory(), fast, interval)
+    session.pipeline.step=resume_step
+    session.quiet_mode=payload.get("quiet_mode") is True
     with session.lock:
-        session.engine.start(0.0)
+        if not payload.get("start_paused",False):
+            session.engine.start(0.0)
         _store(session)
         session.delivered = len(session.events)
         return jsonify({"id": session.id, "state": session.state(), "events": list(session.events)}), 201
@@ -292,12 +358,140 @@ def frame(session_id: str):
     look_now = (request.form.get("check") or request.args.get("check") or "") in ("1", "true", "yes")
 
     def act(session: Session, t: float) -> None:
-        if look_now:
+        session.latest_frame = image.copy()
+        session.latest_frame_at = clock()
+        interval = request.form.get("interval_s")
+        if interval and session.pipeline.collector:
+            try:
+                seconds = float(interval)
+                if 1 <= seconds <= 60:
+                    session.pipeline.collector.interval = seconds
+            except ValueError:
+                pass
+        if look_now and session.pipeline.collector is None:
             session.pipeline.request_check()
-        session.engine.on_frame(image, t)
-        session.engine.tick(t)
+        if not session.paused and clock()>=session.user_turn_until:
+            session.engine.on_frame(image, t)
+            session.engine.tick(t)
 
     return _act(session_id, act)
+
+
+@loop_bp.post("/sessions/<session_id>/board")
+def calibrate_board(session_id: str):
+    session = _find(session_id)
+    if session is None:
+        return _error("no such session", 404)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or "board" not in payload:
+        return _error('JSON body with a "board" field is required', 400)
+    try:
+        fast = _make_fast(session.plan, payload["board"])
+    except (ValueError, TypeError, KeyError) as exc:
+        return _error(f"not a usable board: {exc}", 400)
+    if payload["board"] is not None and fast is None:
+        return _error("This plan has no breadboard circuit to calibrate.", 400)
+    def apply(session: Session, t: float) -> None:
+        session.pipeline.fast = fast
+        session.pipeline._settle_id += 1
+        session.pipeline.request_check()
+        session.pipeline.last_judgement = None
+        session.pipeline.last_fast = None
+    return _act(session_id, apply)
+
+
+def _conversation_snapshot(session):
+    from .plan import encode_frame
+    step_index = session.pipeline.step
+    step = session.plan.steps[min(step_index, len(session.plan.steps)) - 1]
+    context = (f"Task: {session.plan.title}. Goal: {session.plan.goal}. "
+               f"Current step {step_index}: {step.instruction}. "
+               f"Expected appearance: {step.expected_result}.\n{step.reference}")
+    context += f"\nGuidance paused: {session.paused}. Stay on the current step unless the user explicitly requests navigation."
+    context += ("\nOnly the verifier can confirm completion. Do not praise, certify a fold direction, or "
+                "say a step is complete when no current-step verified result exists. A 3D target is "
+                "illustrative and is not camera evidence.")
+    context += "\nAvailable materials: " + ", ".join(
+        f"{m.quantity} {m.name}".strip() for m in session.plan.materials)
+    context += "\nSafety notes: " + "; ".join(session.plan.safety_notes)
+    context += "\nFull task sequence (current step above is authoritative):\n" + "\n".join(
+        f"{item.index}. {item.instruction} Expected: {item.expected_result}"
+        for item in session.plan.steps)[:8000]
+    if session.pipeline.last_judgement:
+        observed = session.pipeline.last_judgement
+        context += (f"\nLast visual observation, at step {observed.step}: {observed.seen}. "
+                    f"Status: {observed.status.value}. Completion pending: {session.pipeline.pending_completion is not None}. Direction verified: {getattr(observed,'direction_verified',False)}. "
+                    f"Problem: {getattr(observed, 'problem', None)}. "
+                    f"Suggested correction: {getattr(observed, 'fix', None)}.")
+    history = [{"role": "user" if role == "user" else "model", "text": text}
+               for role, text in list(session.engine.history)[-16:]]
+    image = None
+    if session.latest_frame is not None and clock() - session.latest_frame_at < 10:
+        image = encode_frame(session.latest_frame, max_side=768)
+    else:
+        context += "\nNo recent camera view is available. Ask them to enable the camera if a visual answer is needed."
+    reference = getattr(session.pipeline,"reference_image",None)
+    if image is not None and reference and reference[0] == step_index:
+        image = [image,encode_frame(reference[1],max_side=768)]
+    return step_index, context, history, image
+
+
+def _converse(session_id, question=None, audio_data=None):
+    """Snapshot context under the lock; let the camera continue while the model answers."""
+    from jarvis_audio import speech
+    from jarvis_vision.gemini import GeminiRecognizer, GeminiError
+
+    session = _find(session_id)
+    if session is None:
+        return _error("no such session", 404)
+    with session.lock:
+        step_index, context, history, image = _conversation_snapshot(session)
+        session.conversation_turn += 1
+        turn = session.conversation_turn
+    client = GeminiRecognizer(retries=0)
+    if not client.api_key:
+        return None  # retain the configured advisor/transcriber path for other providers
+    from jarvis_vision.llm_guidance import make_client
+    client = make_client(timeout=20, retries=0)
+    navigation={"step_action":"stay","basis":"none","from_step":step_index}
+    try:
+        if audio_data is not None:
+            question, reply = speech.ask_audio(client, audio_data, "audio/wav", context,
+                                               history, image=image, conversational=True)
+        else:
+            generated = speech.answer_with_view(client, question, context, history, image,with_navigation=True)
+            reply=generated["reply"];navigation=generated
+    except (GeminiError, ValueError) as exc:
+        return _error(f"Could not answer: {exc.friendly() if isinstance(exc, GeminiError) else exc}", 502)
+    with session.lock:
+        if _find(session_id) is not session:
+            return _error("no such session", 404)
+        if turn != session.conversation_turn:
+            return _error("This response was interrupted by a newer turn.", 409)
+        from jarvis_audio.speech import asks_question,voice_control
+        control=voice_control(question or "")
+        from jarvis_audio.speech import navigation_request
+        explicit=navigation_request(question or "")
+        if explicit:navigation={"step_action":explicit,"from_step":step_index,"basis":"user_request"}
+        nav=_request_step_action(session,navigation,question or "",step_index)
+        if nav.get("step_action")=="next" and not (nav.get("ready") or nav.get("applied")):
+            reply="I’m checking this step before moving on."
+        if control=="quiet":session.quiet_mode=True;reply="All right."
+        elif control=="resume":session.quiet_mode=False;reply="Of course."
+        elif session.quiet_mode and not asks_question(question or ""):reply=""
+        allow_reply=bool(reply) and (not session.quiet_mode or asks_question(question or "") or control=="quiet")
+        session.user_turn_until=0
+        session.pipeline.request_check()
+        before = len(session.events)
+        t = session.now()
+        if question:
+            session.engine.history.append(("user", question))
+            session.engine._emit([LoopEvent("user", t, step_index, question)], t)
+        if reply:
+            session.engine.history.append(("jarvis", reply))
+            session.engine._emit([LoopEvent("advice", t, session.pipeline.step, reply,
+                                          trigger="speech", source="conversation")], t)
+        return jsonify({"events": session.unsent(before), "state": session.state(), "text": question or "", "allow_reply":allow_reply,"navigation":nav})
 
 
 @loop_bp.post("/sessions/<session_id>/say")
@@ -307,6 +501,10 @@ def say(session_id: str):
     if not isinstance(text, str) or not text.strip():
         return _error('JSON body with a non-empty "text" is required', 400)
     text = text.strip()[:MAX_SPEECH_CHARS]
+    if background_judging:
+        answer = _converse(session_id, question=text)
+        if answer is not None:
+            return answer
     return _act(session_id, lambda session, t: session.engine.on_speech(text, t))
 
 
@@ -320,9 +518,15 @@ def audio(session_id: str):
         return _error("recording too large (12 MB max)", 413)
     if _find(session_id) is None:
         return _error("no such session (it may have expired); start again", 404)
+    if request.args.get("stream") == "1" and data[:4] == b"RIFF":
+        return _stream_converse(session_id, data)
+    if background_judging and data[:4] == b"RIFF":
+        answer = _converse(session_id, audio_data=data)
+        if answer is not None:
+            return answer
     try:
         text = transcribe(io.BytesIO(data)).strip()[:MAX_SPEECH_CHARS]
-    except RuntimeError as exc:
+    except (RuntimeError, ImportError) as exc:
         return _error(f"could not transcribe: {exc}", 503)
     return _act(session_id, lambda session, t: session.engine.on_speech(text, t) if text else None,
                 {"text": text})
@@ -330,4 +534,444 @@ def audio(session_id: str):
 
 @loop_bp.post("/sessions/<session_id>/confirm")
 def confirm(session_id: str):
-    return _act(session_id, lambda session, t: session.engine.confirm_step(t))
+    return _explicit_navigation_response(session_id,"next")
+
+
+@loop_bp.post("/sessions/<session_id>/interrupt")
+def interrupt_conversation(session_id):
+    session = _find(session_id)
+    if session is None:
+        return _error("no such session", 404)
+    payload = request.get_json(silent=True) or {}
+    try:
+        turn = int(payload.get("turn", 0))
+    except (TypeError, ValueError):
+        return _error("turn must be a number", 400)
+    with session.lock:
+        if payload.get("release"):
+            if turn==session.client_turn:
+                session.user_turn_until=0
+                session.pipeline.request_check()
+            return jsonify({"ok":True})
+        # A delayed interruption must never invalidate a newer audio upload.
+        if turn > session.client_turn:
+            session.client_turn = turn
+            session.conversation_turn += 1
+            session.user_turn_until=clock()+45
+            session.pipeline._settle_id+=1
+            session.pipeline.cancel_pending()
+    return jsonify({"ok": True})
+
+
+def _stream_converse(session_id, data):
+    import json
+    import os
+    from flask import Response, stream_with_context
+    from jarvis_audio.speech import stream_audio_reply, check_audio, literal_transcript
+    from jarvis_vision.gemini import GeminiRecognizer, GeminiError
+    session = _find(session_id)
+    if session is None:
+        return _error("no such session", 404)
+    try:
+        check_audio(data, "audio/wav")
+        client_turn = int(request.form.get("turn", 0))
+    except (ValueError, TypeError) as exc:
+        return _error(str(exc), 400)
+    client = GeminiRecognizer(model=os.environ.get("JARVIS_CONVERSATION_MODEL"), retries=0)
+    if not client.api_key:
+        return _error("The conversation model needs a GEMINI_API_KEY.", 503)
+    if not session.engine._started:
+        from jarvis_audio.api import standby_transcript,is_start_phrase
+        try:
+            text=standby_transcript(data)
+        except (GeminiError,ValueError) as exc:
+            return _error(str(exc),502)
+        with session.lock:
+            before=len(session.events)
+            if is_start_phrase(text) and not session.engine._started:
+                now=session.now()
+                session.pipeline._step_entered_at=now
+                session.engine.start(now)
+            started=session.engine._started
+            answer={"events":session.unsent(before),"state":session.state(),
+                    "text":text if started else "","ignored":not started}
+        packet={"type":"done","answer":answer}
+        return Response(json.dumps(packet)+"\n",mimetype="application/x-ndjson")
+    with session.lock:
+        if client_turn < session.client_turn:
+            return _error("This speech turn was interrupted.", 409)
+        session.client_turn=client_turn
+        session.conversation_turn+=1
+        session.user_turn_until=clock()+45
+        turn = session.conversation_turn
+        quiet_at_start=session.quiet_mode
+        step_index, context, history, image = _conversation_snapshot(session)
+        session.now()
+
+    assistant_speech = request.form.get("assistant_speech","")[:1600]
+
+    def lines():
+        nonlocal turn,step_index
+        heard, reply, ignored = "", [], False
+        decided=False
+        quiet_requested=quiet_at_start
+        control_action=None
+        nav={"step_action":"stay","ready":False,"from_step":step_index}
+        block_navigation_speech=False
+        started = time.perf_counter()
+        first_sentence_ms = None
+        source=None
+        # Flush headers before audio-only recognition; never fabricate a transcript from task context.
+        yield json.dumps({"type": "ready"}) + "\n"
+        try:
+            literal=literal_transcript(client,data)
+            with session.lock:
+                stale=turn!=session.conversation_turn or client_turn<session.client_turn
+                step_index,current_context,current_history,current_image=_conversation_snapshot(session)
+            if stale:
+                yield json.dumps({"type":"interrupted"})+"\n"
+                return
+            source=stream_audio_reply(client,data,current_context,current_history,current_image,
+                assistant_speech=assistant_speech,quiet_mode=quiet_at_start,verified_transcript=literal)
+            for packet in source:
+                with session.lock:
+                    interrupted = (turn != session.conversation_turn or client_turn<session.client_turn
+                        or session.pipeline.step!=(nav.get("to_step") if nav.get("applied") else step_index)
+                        or _find(session_id) is not session)
+                if interrupted:
+                    yield json.dumps({"type": "interrupted"}) + "\n"
+                    return
+                if packet["type"] == "relevance":
+                    decided=True
+                    ignored = packet["decision"] == "background"
+                    if not ignored:
+                        with session.lock:
+                            if client_turn < session.client_turn:
+                                stale=True
+                            else:
+                                stale=False
+                                turn = session.conversation_turn
+                                session.client_turn = client_turn
+                                if packet["decision"] == "interrupt" and session.pipeline.pending_completion is not None:
+                                    session.pipeline.cancel_pending()
+                        if stale:
+                            yield json.dumps({"type":"interrupted"})+"\n"
+                            return
+                if packet["type"] == "control":
+                    action=packet["action"]
+                    control_action=action
+                    with session.lock:
+                        if action=="quiet":session.quiet_mode=True
+                        elif action=="resume":session.quiet_mode=False;_apply_pace(session,action,session.now())
+                        elif action=="pause":_apply_pace(session,action,session.now())
+                        elif action in ("next","back"):
+                            nav=_request_step_action(session,{"step_action":action,"from_step":step_index,
+                                "basis":"user_request"},heard,step_index)
+                        quiet_requested=session.quiet_mode
+                    if action in ("next","back") and nav.get("applied") and nav.get("instruction") and not quiet_requested:
+                        reply.append(nav["instruction"])
+                        yield json.dumps({"type":"speech","text":nav["instruction"]})+"\n"
+                if packet["type"]=="step_action":
+                    with session.lock:nav=_request_step_action(session,packet,heard,step_index)
+                    block_navigation_speech=packet.get("step_action") in ("next","back") and not (nav.get("ready") or nav.get("applied"))
+                    packet={"type":"step_action",**nav}
+                    if block_navigation_speech:
+                        text="I’m checking this step before moving on." if nav.get("reason")=="current_step_not_verified" else "Let’s stay on the current step."
+                        if not quiet_requested:
+                            reply.append(text)
+                            yield json.dumps({"type":"speech","text":text})+"\n"
+                if packet["type"] == "transcript":
+                    heard = packet["text"]
+                elif packet["type"] == "speech":
+                    if block_navigation_speech:continue
+                    from jarvis_audio.speech import asks_question
+                    if quiet_requested and control_action not in ("quiet","resume","pause") and not asks_question(heard):
+                        continue
+                    if first_sentence_ms is None:
+                        first_sentence_ms = round((time.perf_counter()-started)*1000)
+                    reply.append(packet["text"])
+                yield json.dumps(packet) + "\n"
+            with session.lock:
+                if (not ignored and turn != session.conversation_turn) or _find(session_id) is not session:
+                    return
+                before = len(session.events)
+                t = session.now()
+                if heard:
+                    session.engine.history.append(("user", heard))
+                    session.engine._emit([LoopEvent("user", t, step_index, heard)], t)
+                if reply:
+                    text = " ".join(reply)
+                    session.engine.history.append(("jarvis", text))
+                    session.engine._emit([LoopEvent("advice", t, session.pipeline.step, text,
+                        trigger="speech", source="conversation",
+                        timings_ms={"conversation": round((time.perf_counter()-started)*1000),
+                                    "first_sentence": first_sentence_ms or 0})], t)
+                answer = {"events": session.unsent(before), "state": session.state(), "text": heard, "ignored": ignored,"navigation":nav}
+            yield json.dumps({"type": "done", "answer": answer}) + "\n"
+        except (GeminiError, ValueError) as exc:
+            message = exc.friendly() if isinstance(exc, GeminiError) else "The speech stream could not be read."
+            yield json.dumps({"type": "error", "error": message}) + "\n"
+        finally:
+            if source is not None:source.close()
+            with session.lock:
+                if client_turn==session.client_turn:
+                    session.user_turn_until=0
+                    session.pipeline.request_check()
+
+    return Response(stream_with_context(lines()), mimetype="application/x-ndjson",
+        headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"})
+
+
+@loop_bp.post("/sessions/<session_id>/reference")
+def reference_frame(session_id):
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    upload=request.files.get("reference")
+    if upload is None:return _error("reference image is required",400)
+    data=upload.read(MAX_FRAME_BYTES+1)
+    if len(data)>MAX_FRAME_BYTES:return _error("reference image is too large",413)
+    try:
+        from jarvis_vision.preprocess import load_image
+        image=load_image(data)
+        step=int(request.form.get("step",0))
+    except (ValueError,TypeError) as exc:return _error(str(exc),400)
+    with session.lock:
+        if not (session.plan.meta.get("spatial_program") or session.plan.meta.get("reference_build")):
+            return _error("this task has no computed spatial model",400)
+        if step != session.pipeline.step:
+            return jsonify({"ignored":True})
+        session.pipeline.reference_image=(step,image.copy())
+        if session.pipeline.collector:session.pipeline.collector.invalidate()
+        session.pipeline.request_check()
+    return jsonify({"ok":True})
+
+
+@loop_bp.post("/sessions/<session_id>/transition")
+def prepare_transition(session_id):
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    payload=request.get_json(silent=True) or {}
+    with session.lock:
+        t=session.now()
+        ready=(not session.paused and payload.get("step")==session.pipeline.step
+               and session.pipeline.begin_transition(t))
+        return jsonify({"ready":ready,"state":session.state(),"events":[]})
+
+
+@loop_bp.post("/sessions/<session_id>/advance")
+def advance_after_speech(session_id):
+    expected=(request.get_json(silent=True) or {}).get("step")
+    def finish(session,t):
+        if session.paused or (expected is not None and expected!=session.pipeline.step):return
+        session.advance_requested=False
+        session.engine.finish_transition(t)
+    return _act(session_id,finish)
+
+
+_geometry_executor = ThreadPoolExecutor(max_workers=2,thread_name_prefix="jarvis-geometry")
+_geometry_cache = {}
+_geometry_cache_lock = threading.Lock()
+
+
+def _reference_state(session):
+    if not session.engine._started:return {"status":"waiting_for_guidance"}
+    step=session.pipeline.step
+    entry=session.geometry_steps.get(step,{})
+    status=entry.get("status","idle")
+    ready={str(index):item["build"] for index,item in session.geometry_steps.items()
+           if item.get("status")=="ready"}
+    result={"status":"building" if status=="queued" else status,"phase":status,"step":step,
+            "model":session.geometry_model,"reference_builds":ready,
+            "ready_steps":sorted(int(index) for index in ready),"total_steps":len(session.plan.steps)}
+    if status=="error":result["error"]=entry.get("error","Could not generate this step's animation.")
+    if status=="ready":
+        result["reference_build"]=entry["build"]
+        # Select the cached step without replacing the instruction plan or its progress.
+        session.plan.meta["reference_build"]=entry["build"]
+    result.update(state=session.state(),events=[])
+    return result
+
+
+@loop_bp.get("/sessions/<session_id>/reference-model")
+def reference_model_status(session_id):
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    with session.lock:
+        session.now()
+        return jsonify(_reference_state(session))
+
+
+@loop_bp.post("/sessions/<session_id>/reference-model")
+def generate_reference_model(session_id):
+    from jarvis_instructions.geometry_backend import make_geometry_backend
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    with session.lock:
+        if not session.engine._started:return jsonify({"status":"waiting_for_guidance"})
+        if session.geometry_batch_running:
+            if session.geometry_steps.get(session.pipeline.step,{}).get("status")=="error":
+                session.geometry_steps[session.pipeline.step]={"status":"queued"}
+            return jsonify(_reference_state(session)),202
+    try:backend=make_geometry_backend()
+    except (ValueError,RuntimeError) as exc:return _error(str(exc),503)
+    with session.lock:
+        if session.geometry_batch_running:return jsonify(_reference_state(session)),202
+        session.geometry_model=backend.name
+        # Queue every instruction once. Only an explicit retry requeues the current failed step.
+        for step in session.plan.steps:
+            if step.index not in session.geometry_steps:
+                session.geometry_steps[step.index]={"status":"queued"}
+        if session.geometry_steps[session.pipeline.step].get("status")=="error":
+            session.geometry_steps[session.pipeline.step]={"status":"queued"}
+        if any(item.get("status")=="queued" for item in session.geometry_steps.values()):
+            session.geometry_batch_running=True
+            _geometry_executor.submit(_build_all_references,session,backend)
+        return jsonify(_reference_state(session)),202 if session.geometry_batch_running else 200
+
+
+def _build_all_references(session,backend):
+    """One bounded worker per session: active step first, then all remaining instructions."""
+    try:
+        while True:
+            with session.lock:
+                if _find(session.id) is not session:return
+                queued=[step for step,item in session.geometry_steps.items() if item.get("status")=="queued"]
+                if not queued:return
+                current=session.pipeline.step
+                requested=current if current in queued else min(queued)
+                session.geometry_steps[requested]={"status":"building"}
+            _build_reference(session,backend,requested)
+    finally:
+        with session.lock:session.geometry_batch_running=False
+
+
+def _build_reference(session,backend,requested_step):
+    import hashlib,json,copy
+    from jarvis_instructions.spatial import reference_for_step
+    from jarvis_instructions.models import TaskInstructions
+    try:
+        with session.lock:
+            if _find(session.id) is not session:return
+            original=TaskInstructions.from_dict(session.plan.to_dict())
+            previous=copy.deepcopy(session.geometry_steps.get(requested_step-1,{}).get("build"))
+        cache_plan=original.to_dict()
+        cache_plan["meta"]={k:v for k,v in cache_plan.get("meta",{}).items()
+            if k not in ("reference_build","geometry_source","spatial_program")}
+        key=hashlib.sha256(json.dumps({"plan":cache_plan,"model":backend.name,"step":requested_step,
+            "previous":previous,"mode":"per-step-sequence-v4"},sort_keys=True).encode()).hexdigest()
+        with _geometry_cache_lock:build=copy.deepcopy(_geometry_cache.get(key))
+        if build is None:
+            generated=reference_for_step(original,backend,requested_step,previous_reference=previous)
+            build=generated.meta["reference_build"]
+            with _geometry_cache_lock:
+                if len(_geometry_cache)>=64:_geometry_cache.pop(next(iter(_geometry_cache)))
+                _geometry_cache[key]=copy.deepcopy(build)
+        with session.lock:
+            if _find(session.id) is not session:return
+            # Keep every result, even if the user has already moved to another step.
+            session.geometry_steps[requested_step]={"status":"ready","build":build}
+            if session.pipeline.step==requested_step:session.plan.meta["reference_build"]=build
+    except Exception as exc:
+        with session.lock:
+            session.geometry_steps[requested_step]={"status":"error",
+                "error":(str(exc) or "Could not generate this step's animation.")[:500]}
+
+
+def _request_step_action(session,navigation,heard,expected_step):
+    from jarvis_audio.speech import navigation_request
+    action=navigation.get("step_action","stay")
+    current=session.pipeline.step
+    result={"step_action":action,"from_step":current,"to_step":current,"ready":False}
+    if action=="stay":return result
+    proposed=navigation.get("from_step",expected_step)
+    if proposed is None:proposed=expected_step
+    if proposed!=current or expected_step!=current:
+        return {**result,"reason":"stale_step"}
+    direct=navigation_request(heard)==action
+    if action=="back":
+        if not direct:return {**result,"reason":"back_requires_user_request"}
+        session.paused=False
+        session.pause_reason=None
+        session.pipeline.step_back(session.now())
+        session.engine.last_result=None;session.engine._spoken_mistake=None
+        session.advance_requested=False
+        if session.engine._started:
+            event=session.engine._step_event(session.now())
+            event.source="announced transition"
+            session.engine._emit([event],session.now())
+        return {**result,"to_step":session.pipeline.step,"applied":True,
+                "instruction":session.plan.steps[session.pipeline.step-1].spoken_instruction or session.plan.steps[session.pipeline.step-1].instruction}
+    if action!="next":return {**result,"step_action":"stay","reason":"invalid_action"}
+    if session.pipeline.finished:return {**result,"reason":"already_finished"}
+    if session.paused and not direct:return {**result,"reason":"guidance_paused"}
+    if direct:
+        session.paused=False
+        session.pipeline.cancel_pending()
+        session.engine.confirm_step(session.now())
+    elif (session.pipeline.pending_completion is None
+          or session.now()-session.pipeline.pending_completion.timestamp>25):
+        session.pipeline.request_check()
+        return {**result,"reason":"current_step_not_verified"}
+    session.advance_requested=True
+    ready=session.pipeline.begin_transition(session.now())
+    instruction=session.pipeline.pending_speech
+    if ready:
+        session.engine.finish_transition(session.now())
+        session.advance_requested=False
+        session.pause_reason=None
+    return {**result,"ready":False,"applied":ready,"to_step":session.pipeline.step,
+            "instruction":instruction if ready else "","final":session.pipeline.finished}
+
+
+def _explicit_navigation_response(session_id,action):
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    payload=request.get_json(silent=True) or {}
+    with session.lock:
+        before=len(session.events)
+        expected=payload.get("from_step",session.pipeline.step)
+        heard="next step" if action=="next" else "previous step"
+        nav=_request_step_action(session,{"step_action":action,"from_step":expected},heard,expected)
+        return jsonify({"navigation":nav,"state":session.state(),"events":session.unsent(before)})
+
+
+@loop_bp.post("/sessions/<session_id>/navigate")
+def navigate_step(session_id):
+    session=_find(session_id)
+    if session is None:return _error("no such session",404)
+    payload=request.get_json(silent=True) or {}
+    with session.lock:
+        before=len(session.events)
+        action=payload.get("step_action","stay")
+        heard={"next":"next step","back":"previous step"}.get(action,"")
+        navigation=_request_step_action(session,payload,heard,payload.get("from_step"))
+        return jsonify({"navigation":navigation,"state":session.state(),"events":session.unsent(before)})
+
+
+@loop_bp.post("/sessions/<session_id>/pace")
+def set_guidance_pace(session_id):
+    payload=request.get_json(silent=True) or {}
+    action=payload.get("action")
+    if action=="next":return _explicit_navigation_response(session_id,"next")
+    if action not in ("pause","resume","next"):return _error("action must be pause, resume or next",400)
+    return _act(session_id,lambda session,t: _apply_pace(session,action,t,payload.get("reason","user")))
+
+
+def _apply_pace(session,action,t,reason="user"):
+    if action=="pause" and reason=="workspace" and session.paused:return
+    session.paused=action=="pause"
+    session.pause_reason=reason if session.paused else None
+    session.advance_requested=False
+    if action=="pause":
+        session.pipeline.cancel_pending()
+        session.pipeline._settle_id += 1
+    else:
+        session.pipeline._step_entered_at=t
+        if action=="next":
+            # An explicit next-step request is the user's confirmation, including after a long pause.
+            session.pipeline.cancel_pending()
+            session.engine.confirm_step(t)
+        elif (session.pipeline.pending_completion is not None
+              and t-session.pipeline.pending_completion.timestamp > 25):
+            session.pipeline.cancel_pending()
+        session.advance_requested=session.pipeline.pending_completion is not None

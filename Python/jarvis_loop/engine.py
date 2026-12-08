@@ -85,6 +85,7 @@ class LoopEngine:
         self.last_result: Optional[VerificationResult] = None
         self._last_activity = 0.0
         self._started = False
+        self._spoken_mistake = None
         self._vision_error: Optional[str] = None  # the failure already reported, until vision works again
 
     @property
@@ -115,9 +116,9 @@ class LoopEngine:
         except Exception as exc:  # a detector that fails (bad frame, network) must not stop the loop
             return self._vision_failed(exc, t)
         vision_ms = _ms(self.clock() - t0)
-        self._vision_error = None
         if result is None:
             return []
+        self._vision_error = None
         return self._on_result(result, t, {"vision": vision_ms}, started=t0)
 
     def on_judgement(self, job: Any, verdict: Optional[Dict[str, Any]], error: Optional[BaseException],
@@ -160,14 +161,32 @@ class LoopEngine:
         previous, self.last_result = self.last_result, result
         if result.status == Status.CORRECT:
             self.last_result = None
-            if self.finished:
+            if getattr(self.pipeline,"pending_completion",None) is not None:
+                next_step = next((step for step in self.build.steps if step.index == result.step+1),None)
+                fallback = ("That looks complete. " + (getattr(next_step,"spoken_instruction","") or next_step.instruction)
+                            if next_step else "That looks complete. You're all set.")
+                if result.method == "confirmed by the user":
+                    fallback = fallback.replace("That looks complete.","All right.")
+                text = getattr(result,"transition_speech",None) or fallback
+                self.pipeline.pending_speech = text
+                # This is only a candidate announcement. Publish the next instruction after commit.
+                # Otherwise every interrupted confirmation appears as a repeated next step in history.
+            elif self.finished:
                 events.append(LoopEvent("finished", t, result.step, self.finished_text, source="rules"))
             else:
                 events.append(self._step_event(t))
         elif result.status == Status.INCORRECT:
-            events.append(self._vision_mistake(result, t))
+            signature = (result.step, getattr(result, "problem", None),
+                         getattr(result, "fix", None), str(getattr(result, "errors", [])))
+            # Keep the visual warning, but speak only clear new mistakes. Do not
+            # repeat the same correction each time the user's hands settle.
+            if (result.confidence >= 0.8 or str(getattr(result,"method","")).startswith("board check:")) and signature != self._spoken_mistake:
+                events.append(self._vision_mistake(result, t))
+                self._spoken_mistake = signature
         elif previous is not None and previous.status == Status.INCORRECT:
             events.append(self._advice(t, "vision"))  # the mistake was fixed
+        if result.status in (Status.CORRECT, Status.IN_PROGRESS):
+            self._spoken_mistake = None
         if started is not None and hasattr(result, "timings_ms"):  # plan steps: from the settled frame
             for event in events:
                 event.timings_ms = {**timings, **event.timings_ms, "settle_to_event": _ms(self.clock() - started)}
@@ -181,12 +200,23 @@ class LoopEngine:
         if not (say or fix):
             return self._advice(t, "vision")
         request = AdviceRequest(self.build, self.step, "vision", result, "", tuple(self.history))
-        text = say or fallback_advice(request)
+        from jarvis_audio.spoken import speakable
+        text = speakable(say or " ".join(t.rstrip(".")+"." for t in (getattr(result,"problem",None),fix) if t) or fallback_advice(request))[:500]
         event = LoopEvent("advice", t, self.pipeline.step, text, trigger="vision",
                           source=getattr(result, "source", None) or "rules",
                           correction=getattr(result, "correction", None))
         self.history.append(("jarvis", event.text))
         return event
+
+    def finish_transition(self,t):
+        advance = getattr(self.pipeline,"advance_pending",None)
+        if advance is None or advance(t) is None:return []
+        if self.finished:
+            event = LoopEvent("finished",t,self.pipeline.step,self.finished_text,source="announced transition")
+        else:
+            event = self._step_event(t)
+            event.source = "announced transition"
+        return self._emit([event],t)
 
     def on_speech(self, text: str, t: float) -> List[LoopEvent]:
         text = text.strip()
@@ -208,7 +238,11 @@ class LoopEngine:
                                      "I lost the camera feed. Check the camera connection.", source="rules")], t)
 
     def tick(self, t: float) -> List[LoopEvent]:
-        if not self._started or self.finished or t - self._last_activity < self.idle_after:
+        if (not self._started or self.finished or getattr(self.pipeline,"pending_completion",None) is not None
+                or self._vision_error is not None
+                or (self.last_result is not None and self.last_result.status == Status.UNCERTAIN)
+                or getattr(getattr(self.pipeline, "last_judgement", None), "status", None) == Status.UNCERTAIN
+                or t - self._last_activity < self.idle_after):
             return []
         return self._emit([self._advice(t, "idle")], t)
 
@@ -217,15 +251,15 @@ class LoopEngine:
     def _vision_failed(self, exc: Exception, t: float) -> List[LoopEvent]:
         """Warn once per failure, not once per frame; the next frame is tried as usual."""
         detail = f"{type(exc).__name__}: {exc}"
-        if detail == self._vision_error:
+        if self._vision_error is not None:
             return []
         self._vision_error = detail
-        return self._emit([LoopEvent("warning", t, self.pipeline.step, "I can't check the build right now.",
-                                     source="rules", detail=detail)], t)
+        return self._emit([LoopEvent("warning", t, self.pipeline.step, "Visual checks are temporarily unavailable. Retrying automatically.",
+                                     source="vision unavailable", detail=detail)], t)
 
     def _step_event(self, t: float) -> LoopEvent:
         step = self.step
-        return LoopEvent("step", t, step.index, f"Step {step.index} of {len(self.build.steps)}: {step.instruction}",
+        return LoopEvent("step", t, step.index, f"Step {step.index} of {len(self.build.steps)}: " + (getattr(step,"spoken_instruction","") or step.instruction),
                          source="rules")
 
     def _advice(self, t: float, trigger: str, narration: str = "") -> LoopEvent:

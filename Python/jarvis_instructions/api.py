@@ -41,6 +41,7 @@ from .context import PlanningContext
 from .critique import critique_enabled
 from .generator import GenerationError, generate_instructions
 from .models import TaskInstructions
+from .context import PlanningContext
 
 instructions_bp = Blueprint("instructions", __name__, url_prefix="/api/instructions")
 
@@ -87,7 +88,10 @@ def plan_request(prompt: Any, backend: Any, context: Optional[PlanningContext] =
         from jarvis_circuit.plan import looks_like_circuit
         if looks_like_circuit(prompt):
             try:
-                plan = circuit_planner(prompt, backend)
+                circuit_prompt = prompt
+                if context is not None:
+                    circuit_prompt += "\nUser context:\n" + json.dumps(context.to_dict())
+                plan = circuit_planner(circuit_prompt, backend)
             except ValueError:
                 raise
             except Exception as exc:          # no usable circuit: fall back to a plain plan

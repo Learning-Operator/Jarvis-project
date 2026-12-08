@@ -23,6 +23,7 @@ the pipeline before an LLM server is set up.
 from __future__ import annotations
 
 import os
+import json
 from typing import Any, Dict, List, Optional, Sequence
 
 DEFAULT_MODEL = "qwen3.5:9b"
@@ -175,10 +176,36 @@ class OpenAICompatBackend:
             raise BackendError("LLM server reply did not have the expected shape") from None
 
 
+class GeminiBackend:
+    """Use the configured cloud model for planning without a local model server."""
+
+    def __init__(self, model=None, timeout=None):
+        from jarvis_vision.llm_guidance import make_client
+        self.client = make_client(model=model, timeout=timeout or 60.0, retries=0)
+        self.name = self.client.model
+
+    def status(self):
+        ready = bool(self.client.api_key)
+        return {"backend": "gemini", "model": self.name, "reachable": None if ready else False,
+                "model_installed": ready,
+                "message": "Gemini key configured." if ready else "Set GEMINI_API_KEY to use cloud planning."}
+
+    def complete(self, messages, schema):
+        from jarvis_vision.gemini import GeminiError
+        prompt = "\n\n".join(f"{m['role']}: {m['content']}" for m in messages)
+        prompt += "\nReturn JSON matching this schema:\n" + json.dumps(schema)
+        try:
+            return self.client.complete(prompt, temperature=0.2)
+        except GeminiError as exc:
+            raise BackendError(exc.friendly()) from exc
+
+
 def make_backend(model: Optional[str] = None, base_url: Optional[str] = None,
                  kind: Optional[str] = None, timeout: Optional[float] = None):
     """Build the configured backend. Arguments override environment variables."""
     kind = (kind or os.environ.get("JARVIS_LLM_BACKEND") or "ollama").strip().lower()
+    if kind == "gemini":
+        return GeminiBackend(model=model, timeout=timeout)
     if kind == "ollama":
         return OllamaBackend(base_url=base_url, model=model, timeout=timeout)
     if kind in ("openai", "openai-compat", "openai_compat"):

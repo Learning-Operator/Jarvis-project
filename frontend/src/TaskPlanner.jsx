@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import "./vision.css";
 import "./taskplanner.css";
 import CircuitView from "./CircuitView.jsx";
+import Viewer from "./Viewer.jsx";
 import {
   fetchExample, fetchExamples, fetchStatus, followUpPrompt, formatElapsed, friendlyError, generatePlan, statusLine,
 } from "./planner.js";
@@ -51,6 +52,9 @@ function Plan({ plan, onCopy, copied }) {
       {plan.meta?.circuit_view && (
         <CircuitView key={`${plan.meta.circuit_id}|${plan.meta.generated_at || ""}`} view={plan.meta.circuit_view} />
       )}
+      {plan.meta?.reference_build && <div className="vp-frame vp-frame-3d">
+        <Viewer build={plan.meta.reference_build} label="Computed task geometry" />
+      </div>}
       <ol className="tp-steps" aria-label="Instructions">
         {plan.steps.map((s) => (
           <li key={s.index}>
@@ -75,7 +79,7 @@ function Plan({ plan, onCopy, copied }) {
   );
 }
 
-export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
+export default function TaskPlanner({ externalPlan = null, showSetup = true, showPlan = true, context, task, onPlan, children, renderFooter }) {
   const [answers, setAnswers] = useState("");
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -86,6 +90,10 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
   const [examples, setExamples] = useState([]);
   const [copied, setCopied] = useState(false);
   const abortRef = useRef(null);
+
+  useEffect(() => {
+    if (externalPlan) setPlan(externalPlan);
+  }, [externalPlan]);
 
   useEffect(() => {
     fetchStatus().then(setStatus);
@@ -106,7 +114,7 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
     if (onPlan) onPlan(next);
   }
 
-  async function run(prompt) {
+  async function run(prompt, followUpAnswers = {}) {
     if (abortRef.current) return;
     const controller = new AbortController();
     abortRef.current = controller;
@@ -125,7 +133,7 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
       setElapsed(0);
       setPlan(null);
       onPlan?.(null);
-      show(await generatePlan(prompt, controller.signal));
+      show(await generatePlan(prompt, controller.signal, { ...context, follow_up_answers: followUpAnswers }));
     } catch (err) {
       if (err.name !== "AbortError") setError(friendlyError(err.message));
     } finally {
@@ -137,7 +145,8 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
 
   function answer(event) {
     event.preventDefault();
-    if (answers.trim() && !busy) run(followUpPrompt(task, plan.clarifying_questions, answers));
+    if (answers.trim() && !busy) run(followUpPrompt(task, plan.clarifying_questions, answers),
+      Object.fromEntries(plan.clarifying_questions.map((question) => [question, answers.trim()])));
   }
 
   async function loadExample(id) {
@@ -162,7 +171,7 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
   const light = statusLine(status);
   return (
     <>
-      {children({
+      <div hidden={!showSetup}>{children({
         planTask: run,
         planning: busy || checking,
         checkingPlanner: checking,
@@ -178,33 +187,18 @@ export default function TaskPlanner({ task, onPlan, children, renderFooter }) {
             </div>
           </details>
         ),
-      })}
-      <div className="vp-shell tp-shell">
+      })}</div>
+      <div className="vp-shell tp-shell" hidden={!showPlan && !error && !busy && !checking && !plan?.needs_clarification}>
         <div className="tp-feedback">
           {checking ? <p className="tp-wait" role="status">Checking planner availability…</p>
             : busy ? <p className="tp-wait" role="status">Planning · {formatElapsed(elapsed)}</p>
             : error && <p className="tp-status off" role="alert">{error}</p>}
         </div>
-        {plan && plan.needs_clarification && (
-          <section className="tp-clarify" aria-live="polite">
-            <h2>A bit more detail, please</h2>
-            <ul>{plan.clarifying_questions.map((q) => <li key={q}>{q}</li>)}</ul>
-            <form onSubmit={answer}>
-              <textarea
-                value={answers}
-                rows={2}
-                aria-label="Your answer"
-                placeholder="Your answer"
-                onChange={(event) => setAnswers(event.target.value)}
-                disabled={busy}
-              />
-              <div className="tp-row">
-                <button type="submit" className="vp-go" disabled={busy || checking || !answers.trim()}>Plan again</button>
-              </div>
-            </form>
-          </section>
-        )}
-        {plan && !plan.needs_clarification && <Plan plan={plan} onCopy={copyJson} copied={copied} />}
+        {showSetup && plan?.needs_clarification && <p className="tp-status" role="status">
+          {plan.clarifying_questions[0]} Update the project prompt above and generate again.
+        </p>}
+        {showPlan && !plan && <p>Create a project or choose a saved example on the Project tab to see its steps here.</p>}
+        {showPlan && plan && !plan.needs_clarification && <Plan plan={plan} onCopy={copyJson} copied={copied} />}
       </div>
       {renderFooter(<p className={`tp-status ${light.tone}`}><span className="tp-light" />{light.text}</p>)}
     </>

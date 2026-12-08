@@ -1,0 +1,146 @@
+:root {
+  --mat: #080808; --mat-deep: #000; --mat-raised: #111; --control: #111;
+  --control-hover: #1b1b1b; --line: #242424; --bone: #f3f3f3; --muted: #8d8d8d;
+  --accent: #eee; --amber: #ddd; --radius: 8px; --display: "Instrument Sans", sans-serif;
+}
+[hidden] { display: none !important; }
+body { margin: 0; background: #000; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+.workspace-app { max-width: 1460px; margin: 0 auto; padding: 0 36px; }
+.workspace-header { display: flex; align-items: center; gap: 48px; height: 78px; border-bottom: 1px solid #222; }
+.workspace-brand { color: #fafafa; font-size: 15px; letter-spacing: .2em; text-decoration: none; font-weight: 600; }
+.workspace-header nav { display: flex; gap: 8px; }
+.workspace-header nav button { background: none; color: #888; border: 0; border-radius: 6px; padding: 9px 16px; font-size: 13px; }
+.workspace-header nav button:hover { color: #fff; }
+.workspace-header nav .selected { color: #fff; background: #141414; }
+.workspace-voice-label { margin-left: auto; font-size: 11px; color: #666; }
+.workspace-body .vp-shell { max-width: none; padding: 32px 0; }
+.workspace-body .vp-head h1 { font-size: clamp(28px, 3vw, 38px); font-weight: 500; letter-spacing: -.04em; }
+.workspace-body .vp-head { max-width: none; }
+.workspace-body .vp-intake { background: #070707; border: 1px solid #262626; border-radius: 10px; box-shadow: none; }
+.workspace-body .vp-project-field textarea { background: #030303; border: 1px solid #292929; border-radius: 7px; padding: 16px; min-height: 100px; font-size: 16px; line-height: 1.6; }
+.workspace-body .vp-go, .workspace-empty .vp-go { background: #eee; color: #080808; border: 1px solid #eee; border-radius: 6px; padding: 10px 16px; font-weight: 500; box-shadow: none; }
+.workspace-body .vp-ghost { background: #0b0b0b; color: #ddd; border: 1px solid #303030; border-radius: 6px; box-shadow: none; }
+.workspace-body .tp-chip { background: #080808; border: 1px solid #292929; border-radius: 6px; color: #bbb; }
+.workspace-body .vp-uploads { gap: 12px; }
+.workspace-body .vp-build select { background: #080808; }
+.workspace-eyebrow { font-size: 10px; letter-spacing: .15em; color: #777; margin: 0 0 6px; }
+.lv-session-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin: 0 0 24px; }
+.lv-session-heading h2 { font-size: 21px; font-weight: 500; letter-spacing: -.025em; }
+.workspace-body .lv-work { display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(260px, 1fr); gap: 30px; align-items: start; }
+.workspace-body .lv-frame { position: relative; border-radius: 8px; min-height: 350px; background: #060606; border: 1px solid #272727; overflow: hidden; }
+.workspace-body .lv-frame video { width: 100%; height: auto; display: block; object-fit: contain; max-height: 78vh; }
+.workspace-body .lv-frame.off { aspect-ratio: 16 / 10; }
+.lv-prompter { position: absolute; inset: 0 0 auto; padding: 27px 30px 50px; background: linear-gradient(rgba(0,0,0,.65), transparent); color: #fff; text-shadow: 0 2px 8px #000, 0 0 2px #000; pointer-events: none; }
+.lv-prompter-step { display: block; font-size: 11px; color: rgba(255,255,255,.75); letter-spacing: .08em; margin-bottom: 9px; }
+.lv-prompter-instruction { max-width: 43ch; margin: 0; font-size: clamp(20px, 2.3vw, 32px); font-weight: 500; letter-spacing: -.025em; line-height: 1.4; overflow-wrap: anywhere; }
+.lv-prompter-correction { border-top: 1px solid #ffffff40; padding-top: 10px; margin-top: 15px; }
+.lv-prompter-correction > span { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; }
+.lv-prompter-correction p { margin: 6px 0 0; font-size: clamp(17px, 1.7vw, 24px); line-height: 1.4; }
+.lv-feed-label { position: absolute; bottom: 16px; left: 20px; display: flex; align-items: center; gap: 7px; color: #ddd; font-size: 10px; letter-spacing: .12em; }
+.lv-feed-label > span { width: 5px; height: 5px; background: #666; border-radius: 50%; }
+.lv-feed-label .is-live { background: #fff; }
+.lv-nocam { text-align: center; color: #777; padding-top: 160px; align-self: center; }
+.lv-nocam p { color: #aaa; margin: 10px 0 5px; }
+.lv-nocam > span { font-size: 11px; }
+.lv-camera-glyph { display: none; }
+.lv-camera-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 15px; margin-top: 15px; font-size: 11px; color: #888; }
+.lv-camera-controls select { background: #0a0a0a; color: #ddd; border: 1px solid #333; border-radius: 5px; padding: 4px; margin-left: 5px; }
+input[type="checkbox"] { accent-color: #ddd; }
+.workspace-body .lv-camera { position: sticky; top: 20px; }
+.workspace-body .lv-side > section { background: none; border: 0; border-bottom: 1px solid #222; padding: 0 0 22px; margin-bottom: 22px; border-radius: 0; }
+.workspace-body .lv-side h2 { font-size: 12px; color: #888; font-weight: 500; }
+.lv-current-title { font-size: 18px; font-weight: 500 !important; margin: 16px 0 10px !important; }
+.workspace-body .lv-side .tp-expect { font-size: 12px; line-height: 1.6; color: #888; }
+.workspace-body .vp-stepbar { height: 2px; background: #272727; border-radius: 3px; margin-top: 12px; }
+.workspace-body .vp-stepbar i { background: #eee; }
+.lv-reference { margin: 12px 0 16px; font-size: 12px; color: #999; }
+.lv-reference summary { cursor: pointer; }
+.lv-reference .cv-shell { margin-top: 14px; }
+.workspace-body .lv-log { background: none; border: 0; padding: 0; max-height: 140px; font-size: 12px; }
+.workspace-body .lv-line { grid-template-columns: 36px minmax(0,1fr); padding: 10px 0; }
+.workspace-body .lv-text small { display: none; }
+.workspace-body .lv-line.fix .lv-text { color: #eee; }
+.workspace-body .lv-askrow input { min-width: 0; width: 100%; background: #080808; color: #eee; border: 1px solid #303030; border-radius: 6px; padding: 10px 12px; font-size: 12px; }
+.workspace-body .lv-askrow .vp-go { padding: 9px 12px; font-size: 12px; }
+.workspace-body .voicebar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 12px; margin-top: 14px; }
+.workspace-body .voicebar button { background: #111; color: #eee; border: 1px solid #333; border-radius: 6px; padding: 9px 12px; }
+.workspace-body .voicebar label { color: #888; }
+.workspace-body .lv-verdict { font-size: 12px; color: #bbb; }
+.workspace-body .vp-caption { font-size: 11px; color: #777; }
+.workspace-body .lv-capture-status { font-variant-numeric: tabular-nums; }
+.workspace-body .lv-intro { max-width: 1000px; }
+.workspace-body .lv-intro h2 { font-size: 28px; font-weight: 500; letter-spacing: -.03em; }
+.lv-preview-prompter { margin-top: 30px; padding: 30px; min-height: 250px; background: #060606; border: 1px solid #242424; border-radius: 8px; }
+.lv-preview-prompter span { font-size: 11px; color: #888; }
+.lv-preview-prompter p { max-width: 36ch; margin-top: 12px; font-size: 28px; line-height: 1.4; font-weight: 500; letter-spacing: -.03em; }
+.workspace-empty { padding: 50px 0; }
+.workspace-empty h1 { font-size: 30px; font-weight: 500; letter-spacing: -.035em; }
+.workspace-empty p { color: #888; }
+.workspace-footer { font-size: 11px; color: #777; border-top: 1px solid #202020; }
+.workspace-footer .vp-instructions { margin-bottom: 18px; }
+@media (max-width: 1050px) { .workspace-body .lv-work { grid-template-columns: 1fr; } .workspace-body .lv-camera { position: static; } }
+@media (max-width: 650px) { .workspace-app { padding: 0 18px; } .workspace-header { height: 62px; gap: 20px; } .workspace-header nav { gap: 0; } .workspace-header nav button { padding: 8px 10px; } .workspace-voice-label { display: none; } .workspace-body .vp-shell { padding: 24px 0; } .lv-prompter { padding: 22px 20px 40px; } .workspace-body .lv-frame { min-height: 340px; } .lv-session-heading h2 { font-size: 18px; } }
+
+.lv-view-hint { color: #eee; font-size: .94rem; max-width: 44rem; margin-top: .8rem; }
+
+/* Stationary instructions with a compact, always-visible target on their upper right. */
+.workspace-body .lv-prompter { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 18px; align-items: start; }
+.lv-prompter-copy { min-width: 0; }
+.workspace-body .lv-mini-reference { width: clamp(125px,17vw,180px); height: 148px; overflow: hidden; pointer-events: auto; background: #080808e8; border: 1px solid #ffffff35; border-radius: 6px; text-shadow: none; }
+.lv-mini-reference > span { display: block; color: #aaa; font-size: 10px; padding: 8px 10px 0; }
+.workspace-body .lv-mini-reference .vp-3d { height: 124px; min-height: 0; border: 0; border-radius: 0; background: transparent; }
+.workspace-body .lv-mini-reference .vp-3d-host { height: 100%; min-height: 0; }
+.workspace-body .lv-mini-reference .cv-shell { margin: 0; padding: 0; height: 124px; overflow: auto; }
+.lv-transition-status { font-size: 12px; line-height: 1.5; color: #ddd; margin: 12px 0 0; }
+@media (max-width: 650px) {
+  .workspace-body .lv-prompter { gap: 10px; padding: 18px 14px 36px; }
+  .workspace-body .lv-mini-reference { width: 112px; height: 115px; }
+  .workspace-body .lv-mini-reference .vp-3d { height: 91px; }
+  .workspace-body .lv-prompter-instruction { font-size: 18px; }
+}
+
+/* Keep the reference dock visible independently of the instruction overlay. */
+.workspace-body .lv-frame > .lv-mini-reference { position:absolute; top:16px; right:16px; z-index:5; width:180px; height:158px; }
+.workspace-body .lv-prompter { display:block; padding-right:218px; }
+.lv-reference-empty { padding:8px 10px; font-size:11px; line-height:1.45; color:#bbb; overflow:auto; max-height:125px; }
+.lv-reference-empty p { margin:0 0 8px; }
+.lv-reference-empty button { pointer-events:auto; background:#171717; border:1px solid #444; color:#eee; border-radius:4px; font-size:10px; padding:5px; }
+@media(max-width:650px) {
+  .workspace-body .lv-frame > .lv-mini-reference { top:12px; right:12px; width:120px; height:128px; }
+  .workspace-body .lv-prompter { padding-right:145px; }
+  .lv-reference-empty { max-height:102px; padding:6px; font-size:10px; }
+}
+
+.project-reservoir { padding:24px 0; border-bottom:1px solid #222; margin-bottom:24px; }
+.project-reservoir h2 { font-size:17px; font-weight:500; }
+.project-reservoir p { font-size:13px; color:#999; }
+.project-cards { display:flex; gap:12px; flex-wrap:wrap; margin:16px 0; }
+.project-card { background:#0a0a0a; border:1px solid #292929; border-radius:7px; color:#eee; padding:14px 18px; text-align:left; max-width:300px; }
+.project-card strong { display:block; font-size:13px; font-weight:500; }
+.project-card span { display:block; font-size:11px; color:#888; margin-top:7px; }
+.lv-pace-controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:15px; font-size:11px; color:#aaa; }
+.lv-pace-controls p { flex-basis:100%; margin:0; }
+
+/* Keep controls, diagram and instruction inside the compact live guide. */
+.workspace-body .lv-mini-reference {width:clamp(180px,22vw,230px);height:218px;}
+.workspace-body .lv-mini-reference .vp-3d {display:flex;flex-direction:column;height:192px;overflow:hidden;}
+.workspace-body .lv-mini-reference .vp-3d-host {flex:1;min-height:0;height:auto;}
+.workspace-body .lv-mini-reference .lv-guide-controls {flex:none;padding:4px 7px;}
+.workspace-body .lv-mini-reference .lv-guide-action {flex:none;margin:3px 7px 6px;max-height:30px;overflow:auto;}
+@media (max-width:640px) {.workspace-body .lv-mini-reference {width:170px;height:195px;} .workspace-body .lv-mini-reference .vp-3d {height:169px;}}
+
+.workspace-body .lv-mini-reference .vp-3d {display:block;}
+.workspace-body .lv-mini-reference .vp-3d-host {height:100%;min-height:0;}
+
+.workspace-body .lv-mini-reference.is-animation .vp-3d {height:100%;}
+
+.voice-threshold {display:flex;align-items:center;gap:7px;font-size:11px;}
+.voice-threshold input[type="range"] {width:90px;accent-color:#ddd;}
+.voice-threshold output {font-variant-numeric:tabular-nums;min-width:30px;}
+.voice-gate-meter {position:relative;display:inline-block;width:90px;height:8px;background:#252525;border-radius:3px;overflow:hidden;}
+.voice-gate-meter i {display:block;height:100%;background:#777;transition:width .08s;}
+.voice-gate-meter.is-open i {background:#ddd;}
+.voice-gate-meter b {position:absolute;top:0;bottom:0;width:2px;background:white;}

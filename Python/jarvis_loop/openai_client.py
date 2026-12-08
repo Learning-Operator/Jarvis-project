@@ -107,3 +107,10 @@ class OpenAIClient:
             {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
         ]
         return self._chat(parts)
+
+    def ask_about_images(self, images, prompt):
+        parts = [{"type": "text", "text": prompt}]
+        for image, mime in images:
+            data = base64.b64encode(image).decode("ascii")
+            parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}})
+        return self._chat(parts)

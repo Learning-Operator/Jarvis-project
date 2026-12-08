@@ -249,7 +249,8 @@ class ApiBackgroundTests(unittest.TestCase):
 
             def judge(self, frame, plan, step, crop=False):
                 test.release.wait(5)
-                return {"state": "done", "confidence": 0.9, "seen": "done"}
+                return {"state": "done", "confidence": 0.99, "seen": "done", "step_action":"next", "direction_verified":True,
+                        "checks":[{"feature":"target","visible":True,"satisfied":True,"evidence":"target visible"}]}
 
         for p in (mock.patch.object(api, "judge_factory", lambda: SlowJudge()),
                   mock.patch.object(api, "advisor_factory", lambda: None),
@@ -277,14 +278,19 @@ class ApiBackgroundTests(unittest.TestCase):
         r = self.frame(sid, look=True).get_json()             # "look now": the model is asked
         self.assertLess(time.perf_counter() - t0, 2.0)          # the judge is still blocked
         self.assertEqual(r["events"], [])
-        self.release.set()
         session = self.api._sessions[sid]
+        session.pipeline.completion_confirmations=1
+        session.pipeline._step_entered_at=-10
+        self.release.set()
         deadline = time.time() + 5
         while time.time() < deadline and len(session.events) <= session.delivered:
             time.sleep(0.01)
         r = self.frame(sid).get_json()                          # the next frame POST carries it
-        self.assertEqual([e["kind"] for e in r["events"]][:2], ["status", "step"])
-        self.assertIn("Step 2 of", r["events"][1]["text"])
+        self.assertTrue(r["state"]["completion"]["pending"])
+        self.assertEqual(r["state"]["step"],1)
+        committed=self.client.post(f"/api/loop/sessions/{sid}/advance",json={"step":1}).get_json()
+        self.assertEqual(committed["state"]["step"],2)
+        self.assertIn("Step 2 of",committed["events"][-1]["text"])
         again = self.frame(sid).get_json()
         self.assertEqual(again["events"], [])
 

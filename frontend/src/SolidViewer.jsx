@@ -29,7 +29,16 @@ function boxOf(e) {
   return { shape: a.shape, axis: a.axis || "x", x, y, z, dx, dy, dz };
 }
 
-function partsOf(build) {
+function partsOf(build, step) {
+  if (build?.geometry_states?.length) {
+    const states = build.animation && build.geometry_before_states?.length ? build.geometry_before_states : build.geometry_states;
+    const state = states.find((entry) => entry.step === step) || states.at(-1);
+    return { skipped: 0, parts: state.parts.map((part) => {
+      const [lo, hi] = part.bounds_mm;
+      return { ...part, step: state.step, x: lo[0] / 10, y: lo[1] / 10, z: lo[2] / 10,
+        dx: (hi[0]-lo[0])/10, dy: (hi[1]-lo[1])/10, dz: (hi[2]-lo[2])/10 };
+    }) };
+  }
   const out = [];
   let skipped = 0;
   for (const s of build?.steps || []) {
@@ -42,9 +51,39 @@ function partsOf(build) {
   return { parts: out, skipped };
 }
 
+function clearGroup(group) {
+  for (const child of [...group.children]) {
+    child.traverse((object) => {
+      object.geometry?.dispose();
+      const materials=Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => material?.dispose());
+    });
+    group.remove(child);
+  }
+}
+
 function buildMesh(p, current) {
   const g = new THREE.Group();
   let geo;
+  if (p.polygons_mm) {
+    const positions = [];
+    for (const polygon of p.polygons_mm) {
+      for (let i = 1; i < polygon.length - 1; i++) {
+        for (const [x, y, z] of [polygon[0], polygon[i], polygon[i+1]]) positions.push(x/10, z/10, -y/10);
+      }
+    }
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.computeVertexNormals();
+    const body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      color: paintOf(p.color) || p.color || "#e5e5e2", side: THREE.DoubleSide,
+      roughness: 0.72, metalness: 0, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    }));
+    g.add(body);
+    g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 18),
+      new THREE.LineBasicMaterial({ color: current && p.changed ? "#bfc3cb" : "#777b84", transparent: true, opacity: 0.55 })));
+    return g;
+  }
   if (p.shape === "box") geo = new THREE.BoxGeometry(p.dx, p.dz, p.dy);
   else if (p.shape === "sphere") geo = new THREE.SphereGeometry(p.dx / 2, 28, 20);
   else {
@@ -61,7 +100,7 @@ function buildMesh(p, current) {
   mesh.position.set(p.x + p.dx / 2, p.z + p.dz / 2, p.y + p.dy / 2);
   g.add(mesh);
   if (current) {
-    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: "#f2b84b" }));
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), new THREE.LineBasicMaterial({ color: "#c9cdd4" }));
     edges.position.copy(mesh.position);
     g.add(edges);
   }
@@ -72,9 +111,11 @@ function buildMesh(p, current) {
  * Draws a build in 3D. `step` = show parts through that step (the parts added in it are highlighted);
  * omit it to show the finished build. Drag to turn it, scroll to zoom.
  */
-export default function SolidViewer({ build, step, highlight = true, interactive = true, spin = false, label = "3D view of the build" }) {
+export default function SolidViewer({ build, step, highlight = true, interactive = true, spin = false, label = "3D view of the build", onReferenceFrame }) {
   const host = useRef(null);
   const three = useRef(null);
+  const referenceCallback = useRef(onReferenceFrame);
+  referenceCallback.current = onReferenceFrame;
   const [problem, setProblem] = useState("");
   const [skipped, setSkipped] = useState(0);
 
@@ -92,10 +133,14 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     renderer.domElement.style.display = "block";
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 20000);
-    scene.add(new THREE.HemisphereLight("#ffffff", "#1d3a34", 1.15));
+    scene.add(new THREE.HemisphereLight("#ffffff", "#34343b", 1.3));
     const sun = new THREE.DirectionalLight("#ffffff", 1.6);
     sun.position.set(14, 24, 10);
     scene.add(sun);
+    const fill = new THREE.DirectionalLight("#e5e9f2", 0.65);
+    fill.position.set(-12, 8, -10);
+    scene.add(fill);
+    renderer.setClearColor(0x0b0b0d, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.enabled = interactive;
@@ -123,6 +168,7 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     resize();
     let raf;
     const loop = () => {
+      three.current?.animate?.(performance.now());
       controls.update();
       renderer.render(scene, camera);
       raf = requestAnimationFrame(loop);
@@ -132,6 +178,8 @@ export default function SolidViewer({ build, step, highlight = true, interactive
       cancelAnimationFrame(raf);
       ro.disconnect();
       controls.dispose();
+      clearGroup(parts);
+      clearGroup(floor);
       renderer.dispose();
       el.removeChild(renderer.domElement);
       three.current = null;
@@ -141,14 +189,25 @@ export default function SolidViewer({ build, step, highlight = true, interactive
   useEffect(() => {
     const t = three.current;
     if (!t || !build) return;
-    const { parts, skipped: nSkipped } = partsOf(build);
+    const { parts, skipped: nSkipped } = partsOf(build, step);
     setSkipped(nSkipped);
     // Frame the finished build so the camera does not jump while stepping.
     const box = new THREE.Box3();
     parts.forEach((p) => {
-      box.expandByPoint(new THREE.Vector3(p.x, p.z * PLATE, p.y));
-      box.expandByPoint(new THREE.Vector3(p.x + p.dx, (p.z + p.dz) * PLATE + 0.5, p.y + p.dy));
+      box.expandByPoint(new THREE.Vector3(p.x, p.z * PLATE, (build.geometry_states ? -p.y : p.y)));
+      box.expandByPoint(new THREE.Vector3(p.x + p.dx, (p.z + p.dz) * PLATE + 0.5, (build.geometry_states ? -(p.y + p.dy) : p.y + p.dy)));
     });
+    if (build.geometry_states) {
+      // Include the complete motion envelope so later robot poses/folds stay in frame.
+      for (const state of [...build.geometry_states,...(build.geometry_before_states || [])]) for (const part of state.parts) {
+        const [lo,hi] = part.bounds_mm;
+        box.expandByPoint(new THREE.Vector3(lo[0]/10,lo[2]/10,-lo[1]/10));
+        box.expandByPoint(new THREE.Vector3(hi[0]/10,hi[2]/10,-hi[1]/10));
+      }
+    }
+    for (const arrow of build.motion_arrows || []) for (const point of [arrow.from_mm,arrow.to_mm,arrow.via_mm].filter(Boolean)) {
+      box.expandByPoint(new THREE.Vector3(point[0]/10,point[2]/10,-point[1]/10));
+    }
     if (box.isEmpty()) box.set(new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 1, 1));
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
@@ -164,16 +223,73 @@ export default function SolidViewer({ build, step, highlight = true, interactive
       t.controls.update();
       t.framed = build;
     }
-    // floor: a mat with a stud grid
-    while (t.floor.children.length) t.floor.remove(t.floor.children[0]);
-    const span = Math.ceil(Math.max(size.x, size.z) + 4);
-    const grid = new THREE.GridHelper(span, Math.max(2, Math.round(span / 5)), "#3d6a5e", "#27483f");
-    grid.position.set(center.x, -0.01, center.z);
-    t.floor.add(grid);
+    // Keep the guide uncluttered: the model and movement arrows provide spatial context.
+    clearGroup(t.floor);
 
-    while (t.parts.children.length) t.parts.remove(t.parts.children[0]);
+    t.animate=null;
+    clearGroup(t.parts);
     const through = step ?? Infinity;
-    parts.filter((p) => p.step <= through).forEach((p) => t.parts.add(buildMesh(p, highlight && step != null && p.step === step)));
+    parts.filter((p) => p.step <= through).forEach((p,index) => {
+      const group=buildMesh(p,highlight && step!=null && p.step===step);
+      group.userData.partId=p.id;
+      group.traverse((object) => {
+        if (object.isMesh && object.material?.polygonOffset) {
+          object.material.polygonOffsetFactor=1+index*.25;
+          object.material.polygonOffsetUnits=1+index*.25;
+        }
+      });
+      t.parts.add(group);
+    });
+    const world=([x,y,z]) => new THREE.Vector3(x/10,z/10,-y/10);
+    const motions=build.animation?.motions || [];
+    const ease=(x) => x*x*(3-2*x);
+    const apply=(progress,opacity=1) => {
+      const matrices=new Map();
+      motions.forEach((motion,index) => {
+        const fraction=ease(Math.max(0,Math.min(1,progress*motions.length-index)));
+        let matrix;
+        if (motion.kind==="move") {
+          const delta=world(motion.delta_mm).multiplyScalar(fraction);
+          matrix=new THREE.Matrix4().makeTranslation(delta.x,delta.y,delta.z);
+        } else {
+          const pivot=world(motion.pivot_mm),axis=world(motion.axis).normalize();
+          const rotation=new THREE.Matrix4().makeRotationAxis(axis,THREE.MathUtils.degToRad(motion.angle_deg)*fraction);
+          matrix=new THREE.Matrix4().makeTranslation(pivot.x,pivot.y,pivot.z)
+            .multiply(rotation).multiply(new THREE.Matrix4().makeTranslation(-pivot.x,-pivot.y,-pivot.z));
+        }
+        const existing=matrices.get(motion.id) || new THREE.Matrix4();
+        matrices.set(motion.id,matrix.multiply(existing));
+      });
+      t.parts.children.forEach((group) => {
+        (matrices.get(group.userData.partId) || new THREE.Matrix4()).decompose(group.position,group.quaternion,group.scale);
+        group.traverse((object) => {
+          const materials=Array.isArray(object.material) ? object.material : [object.material];
+          materials.filter(Boolean).forEach((material) => {
+            material.userData.baseOpacity ??= material.opacity;
+            material.transparent=true;
+            material.opacity=material.userData.baseOpacity*opacity;
+          });
+        });
+      });
+    };
+    // A verification reference is the exact end pose, never an intermediate animation frame.
+    apply(1);
+    if (step!=null && referenceCallback.current) {
+      t.renderer.render(t.scene,t.camera);
+      referenceCallback.current({step,image:t.renderer.domElement.toDataURL("image/jpeg",0.8)});
+    }
+    if (motions.length) {
+      const started=performance.now();
+      const duration=Math.max(1800,Math.min(5000,build.animation.duration_ms || 3000));
+      const cycle=duration+1900;
+      t.animate=(now) => {
+        const elapsed=(now-started)%cycle;
+        const progress=Math.max(0,Math.min(1,(elapsed-550)/duration));
+        const opacity=Math.min(1,elapsed/220,(cycle-elapsed)/300);
+        apply(progress,Math.max(0,opacity));
+      };
+      apply(0);
+    }
   }, [build, step, highlight, interactive, spin]);
 
   return (

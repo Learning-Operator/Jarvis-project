@@ -87,7 +87,7 @@ function Ledger({ cls, title, lines, empty }) {
   );
 }
 
-export default function VisionPanel({ constraints, onPromptChange, onPlanTask, planning, checkingPlanner, onCancelPlan, savedExamples }) {
+export default function VisionPanel({ onContextChange, constraints, onPromptChange, onPlanTask, planning, checkingPlanner, onCancelPlan, savedExamples }) {
   const [pile, setPile] = useState(null);
   const [target, setTarget] = useState(null);
   const [builds, setBuilds] = useState([]);
@@ -105,6 +105,11 @@ export default function VisionPanel({ constraints, onPromptChange, onPlanTask, p
   useEffect(() => {
     fetch("/api/vision/builds").then((r) => (r.ok ? r.json() : [])).then(setBuilds).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    onContextChange?.({ available_parts: result?.items || [], constraints: constraints?.trim() ? [constraints.trim()] : [],
+      camera_observations: result?.items ? [{ items: result.items, domain: result.domain || domain }] : [] });
+  }, [result, constraints, domain, onContextChange]);
 
   // Replay the real steps one by one so the person can follow what happened.
   const traceLen = result?.trace?.length || 0;

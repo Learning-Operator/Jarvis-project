@@ -4,45 +4,139 @@
   "title": "TaskInstructions",
   "description": "What the instruction-generation module (box 2) hands to the main model (box 5) as the 'initial input'. Task-agnostic: it describes a hands-on task as plain-language steps, each with what a camera should see when the step is done. 'meta' is filled in by code, never by the LLM.",
   "type": "object",
-  "required": ["schema_version", "title", "goal", "needs_clarification", "clarifying_questions", "assumptions", "materials", "safety_notes", "steps"],
+  "required": [
+    "schema_version",
+    "title",
+    "goal",
+    "needs_clarification",
+    "clarifying_questions",
+    "assumptions",
+    "materials",
+    "safety_notes",
+    "steps"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": {"type": "string"},
-    "title": {"type": "string", "description": "Short name of the task. May be empty only when needs_clarification is true."},
-    "goal": {"type": "string", "description": "What the finished result looks like. May be empty only when needs_clarification is true."},
-    "needs_clarification": {"type": "boolean", "description": "True when the request was too vague or not a hands-on task. Then steps is empty and clarifying_questions holds 1-3 questions for the user."},
-    "clarifying_questions": {"type": "array", "items": {"type": "string"}},
-    "assumptions": {"type": "array", "items": {"type": "string"}, "description": "Things the generator had to guess (sizes, models, quantities). The main model can confirm or correct them from the camera."},
+    "schema_version": {
+      "type": "string"
+    },
+    "title": {
+      "type": "string",
+      "description": "Short name of the task. May be empty only when needs_clarification is true."
+    },
+    "goal": {
+      "type": "string",
+      "description": "What the finished result looks like. May be empty only when needs_clarification is true."
+    },
+    "needs_clarification": {
+      "type": "boolean",
+      "description": "True when the request was too vague or not a hands-on task. Then steps is empty and clarifying_questions holds 1-3 questions for the user."
+    },
+    "clarifying_questions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Things the generator had to guess (sizes, models, quantities). The main model can confirm or correct them from the camera."
+    },
     "materials": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "kind", "quantity"],
+        "required": [
+          "name",
+          "kind",
+          "quantity"
+        ],
         "additionalProperties": false,
         "properties": {
-          "name": {"type": "string"},
-          "kind": {"type": "string", "enum": ["material", "tool"]},
-          "quantity": {"type": "string", "description": "Free text such as '2' or 'about 1 m'; empty if it does not matter."}
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "material",
+              "tool"
+            ]
+          },
+          "quantity": {
+            "type": "string",
+            "description": "Free text such as '2' or 'about 1 m'; empty if it does not matter."
+          }
         }
       }
     },
-    "safety_notes": {"type": "array", "items": {"type": "string"}},
+    "safety_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "steps": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["index", "title", "instruction", "expected_result", "materials_used", "common_mistakes"],
+        "required": [
+          "index",
+          "title",
+          "instruction",
+          "expected_result",
+          "materials_used",
+          "common_mistakes"
+        ],
         "additionalProperties": false,
         "properties": {
-          "index": {"type": "integer", "minimum": 1, "description": "1-based. Code renumbers by position, so a wrong value from the LLM is harmless."},
-          "title": {"type": "string"},
-          "instruction": {"type": "string", "description": "What the user does in this step. One main action."},
-          "expected_result": {"type": "string", "description": "What a camera should SEE when the step is done correctly: the whole build after this step (how many parts, their colors and where they are), not only the part just added."},
-          "pick_up": {"type": "string", "description": "Optional in stored plans, always filled by the planning model. The exact part(s) to pick up, with what tells them apart from similar ones (color, size, stud count, shape). Uses the names in the user's parts list when one is given."},
-          "placement": {"type": "string", "description": "Optional in stored plans, always filled by the planning model. Where the part goes and how it is turned, relative to something already built or visible (front/back/left/right as the user sees it, counted studs or edges, which side faces up)."},
-          "materials_used": {"type": "array", "items": {"type": "string"}},
-          "common_mistakes": {"type": "array", "items": {"type": "string"}},
-          "reference": {"type": "string", "description": "Optional. The assembly graph state after this step, as text. Filled by jarvis_assembly, never by the planning model."}
+          "index": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based. Code renumbers by position, so a wrong value from the LLM is harmless."
+          },
+          "title": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string",
+            "description": "What the user does in this step. One main action."
+          },
+          "expected_result": {
+            "type": "string",
+            "description": "What a camera should SEE when the step is done correctly: the whole build after this step (how many parts, their colors and where they are), not only the part just added."
+          },
+          "pick_up": {
+            "type": "string",
+            "description": "Optional in stored plans, always filled by the planning model. The exact part(s) to pick up, with what tells them apart from similar ones (color, size, stud count, shape). Uses the names in the user's parts list when one is given."
+          },
+          "placement": {
+            "type": "string",
+            "description": "Optional in stored plans, always filled by the planning model. Where the part goes and how it is turned, relative to something already built or visible (front/back/left/right as the user sees it, counted studs or edges, which side faces up)."
+          },
+          "materials_used": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "common_mistakes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reference": {
+            "type": "string",
+            "description": "Optional. The assembly graph state after this step, as text. Filled by jarvis_assembly, never by the planning model."
+          },
+          "spoken_instruction": {
+            "type": "string",
+            "description": "Concise conversational instruction preserving all actions, geometry and quantities."
+          }
         }
       }
     },

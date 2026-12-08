@@ -44,7 +44,7 @@ class Api(unittest.TestCase):
         c = self.app(fake([json.dumps({"heard": "where does the red wire go", "reply": "Row ten, next to the LED. Then press it in firmly."})]))
         j = c.post("/api/audio/ask", data=wav(), content_type="audio/wav").get_json()
         self.assertEqual(j["text"], "where does the red wire go")
-        self.assertEqual(j["reply"], "Row ten, next to the LED.")
+        self.assertEqual(j["reply"], "Row ten, next to the LED. Then press it in firmly.")
 
     def test_one_model_call_per_question(self):
         seen = []

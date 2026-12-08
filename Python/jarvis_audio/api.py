@@ -66,7 +66,7 @@ def ask():
     try:
         data, mime = _wav_in()
         sid = request.args.get("sid")
-        text, out = speech.ask_audio(_client(), data, mime, request.args.get("context"), _history(sid)[1])
+        text, out = speech.ask_audio(_client(), data, mime, request.args.get("context"), _history(sid)[1], conversational=True)
         _remember(sid, text, out)
         return jsonify({"text": text, "reply": out})
     except ValueError as exc:
@@ -102,3 +102,92 @@ def correction():
     except (KeyError, ValueError, TypeError) as exc:
         return _err(ValueError(f"bad correction: {exc}"), 400)
     return jsonify({"say": say})
+
+
+@audio_bp.get("/status")
+def audio_status():
+    from . import tts
+    return jsonify({"engine": "kokoro", "voice": tts.VOICE, "speed": tts.SPEED,
+                    "ready": tts._pipeline is not None})
+
+
+@audio_bp.post("/speak")
+def synthesize_speech():
+    import io
+    from flask import send_file
+    from .tts import synthesize
+    body = request.get_json(silent=True)
+    text = body.get("text") if isinstance(body, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        return _err(ValueError("text is required"), 400)
+    if len(text) > 2000:
+        return _err(ValueError("Speech text is too long."), 400)
+    try:
+        data = synthesize(text.strip())
+    except (ImportError, RuntimeError, ValueError, OSError):
+        current_app.logger.exception("Kokoro speech failed")
+        return _err(ValueError("Kokoro speech is unavailable. Check the server log."), 503)
+    return send_file(io.BytesIO(data), mimetype="audio/wav", max_age=0)
+
+
+START_PHRASE = __import__("re").compile(r"^(?:ok|okay|hey) jarvis (?:lets|let us) (?:start|begin)(?: please)?$")
+
+
+def standby_transcript(data,task=False,context=""):
+    from jarvis_vision.llm_guidance import make_client
+    from jarvis_vision.gemini import extract_text
+    import json
+    speech.check_audio(data,"audio/wav")
+    client=make_client(timeout=12,retries=0)
+    if not task:return speech.literal_transcript(client,data)
+    if task:
+        prompt=("The user woke Jarvis and was asked to describe a physical task. Transcribe the "
+            "speech and decide if it is a task request directed to Jarvis, or an answer to its "
+            "clarifying question. Ignore incidental conversation between people, television or "
+            "echoes. Do not identify speakers by voice. Return JSON only: "
+            '{"directed":true or false,"text":"exact words if directed, otherwise empty"}. '
+            "Current clarification, if any: "+context[:800])
+    else:
+        prompt="Transcribe exactly the clearly spoken words. No commentary. If there is no clear speech, return an empty string."
+    body=speech.audio_request(data,"audio/wav",prompt,json_mode=task)
+    body["generationConfig"]["maxOutputTokens"]=512
+    if client.model.startswith("gemini-3") and "flash" in client.model:
+        body["generationConfig"]["thinkingConfig"]={"thinkingLevel":"MINIMAL"}
+    elif client.model.startswith("gemini-2.5") and "flash" in client.model:
+        body["generationConfig"]["thinkingConfig"]={"thinkingBudget":0}
+    try:
+        text=extract_text(client._post(body)).strip().strip('"')
+    except GeminiError as exc:
+        if "no text" in str(exc):return ""
+        raise
+    if task:
+        obj=json.loads(text)
+        if not isinstance(obj,dict):raise ValueError("Task input could not be understood. Please try again.")
+        return str(obj.get("text","")).strip() if obj.get("directed") is True else ""
+    return text
+
+
+def is_start_phrase(text):
+    import re
+    # Exact command, not a quoted fragment somewhere in unrelated conversation.
+    normalized=re.sub(r"[^a-z ]","",text.lower().replace("’","'")).strip()
+    return bool(START_PHRASE.fullmatch(" ".join(normalized.split())))
+
+
+@audio_bp.post("/start-command")
+def start_command():
+    try:
+        text=standby_transcript(request.get_data())
+        matched=is_start_phrase(text)
+        return jsonify({"start":matched,"text":text if matched else "","ignored":not matched})
+    except (ValueError,GeminiError) as exc:
+        return _err(exc,502 if isinstance(exc,GeminiError) else 400)
+
+
+@audio_bp.post("/task-input")
+def task_input():
+    try:
+        text=standby_transcript(request.get_data(),task=True,context=request.args.get("context",""))
+        return jsonify({"text":text,"ignored":not bool(text)})
+    except (ValueError,GeminiError) as exc:
+        return _err(exc,502 if isinstance(exc,GeminiError) else 400)

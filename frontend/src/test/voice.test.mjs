@@ -55,3 +55,16 @@ test("wav header and size", async () => {
 test("downsample 48k to 16k", () => {
   assert.equal(downsample(new Float32Array(4800), 48000, 16000).length, 1600);
 });
+
+
+test("vad: background below threshold cannot interrupt, closer voice opens the gate", () => {
+  const vad=new Vad({minRms:0.015});
+  for(let i=0;i<100;i++) assert.equal(vad.push(0.005),null);
+  let started=false;
+  for(let i=0;i<10;i++) if(vad.push(0.03)==="start") started=true;
+  assert.equal(started,true);
+  for(let i=0;i<20;i++) assert.equal(vad.push(0.012),null);
+  let ended=false;
+  for(let i=0;i<30;i++) if(vad.push(0)==="end") ended=true;
+  assert.equal(ended,true);
+});

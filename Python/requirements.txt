@@ -6,3 +6,8 @@ sounddevice
 faster-whisper
 numpy
 opencv-python-headless
+
+jsonschema
+kokoro>=0.9.4,<1
+soundfile
+certifi
