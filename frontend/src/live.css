@@ -12,6 +12,10 @@
 .lv-frame { aspect-ratio: 4 / 3; display: grid; place-items: center; }
 .lv-frame video { height: 100%; object-fit: cover; }
 .lv-frame.off video { visibility: hidden; position: absolute; }
+.lv-correction { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.lv-correction rect { fill: rgba(255, 107, 87, .12); stroke: var(--coral); stroke-width: 4; vector-effect: non-scaling-stroke; animation: lv-pulse 1.2s ease-in-out 3; }
+@keyframes lv-pulse { 50% { stroke-opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .lv-correction rect { animation: none; } }
 .lv-nocam { color: var(--muted); line-height: 1.5; margin: 0; }
 
 .lv-verdict { display: flex; align-items: center; gap: 8px; margin: 12px 2px 0; font-weight: 600; }

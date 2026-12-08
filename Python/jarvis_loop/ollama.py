@@ -93,7 +93,7 @@ class OllamaStepJudge:
             "options": {"temperature": 0, "num_predict": self.num_predict},
         }
 
-    def judge(self, frame: Any, plan: Any, step: int, crop: bool = False) -> Dict[str, Any]:
+    def judge(self, frame: Any, plan: Any, step: int, crop: Any = False) -> Dict[str, Any]:
         image, _mime = encode_frame(frame)
         reply = self._transport(f"{self.host}/api/chat", self.request(image, judge_prompt(plan, step, crop)))
         try:

@@ -463,7 +463,7 @@ class LiveTests(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_follows_a_plan_file_from_the_camera(self):
-        code, out, _ = self.run_main("--plan", str(PLANS / "paper_airplane.json"), "--still-frames", "3",
+        code, out, _ = self.run_main("--plan", str(PLANS / "paper_airplane.json"), "--still-frames", "3", "--no-watch",
                                      verdicts=[verdict("done"), MISTAKE, verdict("done")])
         self.assertEqual(code, 0)
         self.assertIn("steps judged by vision-test", out)

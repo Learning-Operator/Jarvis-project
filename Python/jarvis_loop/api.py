@@ -16,6 +16,9 @@ POST   /api/loop/sessions                  {"plan": {...TaskInstructions...}, "b
            optional "board": {"corners": [[x, y] x4], "image_size": [w, h], "board": "breadboard_half"}
            (image positions of holes a1, aN, jN, j1; see jarvis_loop.board). With a breadboard plan
            (made by jarvis_circuit) this turns on the fast hole-level board check.
+           Otherwise the scene watcher is on (jarvis_loop.scene; "watch": false turns it off): the model
+           is asked only when the view changed, sees what changed before and now, and a mistake it
+           finds carries "correction": {"say", "box", "confidence"} (the box is where it changed).
 POST   /api/loop/sessions/<id>/frame       multipart "frame" (a JPEG or PNG from the camera);
                                            "check"=1 makes JARVIS look now instead of waiting
                                            for the table to settle
@@ -29,7 +32,8 @@ DELETE /api/loop/sessions/<id>
 Each of the POSTs on a session answers {"events": [...], "state": {...}}.
 state:  {"id", "title", "step", "total", "finished", "judge", "advisor", "looks",
          "seen": what the vision model last saw, "seen_status": its verdict,
-         "fast": the board check is on, "correction": the current hole-level fix or null}
+         "fast": the board check is on, "watch": the scene watcher is on,
+         "correction": the current fix with its box, or null}
 event:  {"seq", "kind", "t", "step", "text", "status", "trigger", "source", "detail", "timings_ms",
          "correction"}
         kind is note | step | status | advice | user | finished | warning.
@@ -63,14 +67,22 @@ from .engine import LoopEngine, LoopEvent
 from .plan import PlanPipeline, plan_intro, usable
 
 
-def _make_fast(plan: TaskInstructions, board: Any) -> Any:
-    """The board check for a breadboard plan, or None. Raises ValueError for a bad board."""
-    if board is None:
-        return None
-    from .board import BoardGrid
-    from .fastcheck import FastChecker
+def _make_fast(plan: TaskInstructions, board: Any, watch: bool = True) -> Any:
+    """The board check for a breadboard plan with a mapped board; otherwise the scene watcher (what
+    changed in the view, for any task) unless ``watch`` is false. Raises ValueError for a bad board."""
+    if board is not None:
+        from .board import BoardGrid
+        from .fastcheck import FastChecker
 
-    return FastChecker.for_plan(plan, BoardGrid.from_dict(board))
+        fast = FastChecker.for_plan(plan, BoardGrid.from_dict(board))
+        if fast is not None:
+            return fast
+    return _make_watcher() if watch else None
+
+
+def _make_watcher() -> Any:
+    from .scene import SceneWatcher
+    return SceneWatcher()
 
 loop_bp = Blueprint("loop", __name__, url_prefix="/api/loop")
 
@@ -125,7 +137,11 @@ class Session:
         if background_judging:
             from .background import JudgeRunner
             runner = JudgeRunner(self._deliver, _executor)
-        self.pipeline = PlanPipeline(plan, judge, gate=gate, fast=fast, runner=runner)
+        # The scene watcher already keeps the model from looking at an unchanged view, so a change
+        # right after a look is judged within a second instead of waiting out the usual 4 s.
+        watching = getattr(fast, "crop_kind", None) == "scene"
+        self.pipeline = PlanPipeline(plan, judge, gate=gate, fast=fast, runner=runner,
+                                     min_interval=1.0 if watching else 4.0)
         self.engine = LoopEngine(self.pipeline, advisor, outputs=[self._record], intro=plan_intro(plan),
                                  finished_text="Task complete. Nice work!")
 
@@ -157,7 +173,8 @@ class Session:
             "looks": self.pipeline.checks,
             "seen": last.seen if last is not None else "",
             "seen_status": last.status.value if last is not None else None,
-            "fast": self.pipeline.fast is not None,
+            "fast": self.pipeline.fast is not None and getattr(self.pipeline.fast, "crop_kind", "board") == "board",
+            "watch": getattr(self.pipeline.fast, "crop_kind", None) == "scene",
             "correction": last.correction if last is not None and last.status.value == "incorrect" else None,
         }
 
@@ -215,7 +232,7 @@ def create_session():
     except ValueError as exc:  # InstructionFormatError is one
         return _error(f"not a usable plan: {exc}", 400)
     try:
-        fast = _make_fast(plan, payload.get("board"))
+        fast = _make_fast(plan, payload.get("board"), bool(payload.get("watch", True)))
     except (ValueError, TypeError) as exc:
         return _error(f"not a usable board: {exc}", 400)
     try:

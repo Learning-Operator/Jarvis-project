@@ -207,6 +207,32 @@ LED" is only said when an observation says which leg is where. Removed parts, pa
 place and non-build steps (upload, test) go to the model. Only the synthetic frames in the tests have
 been checked; nothing has been run on a real camera, real Ollama or real photos yet.
 
+## What changed in the view (any task)
+
+For plans that are not a mapped breadboard (paper folding, LEGO, furniture, anything), the scene
+watcher (`jarvis_loop/scene.py`) finds what changed in the camera view and hands it to the vision model.
+It is on by default in web sessions (`"watch": false` turns it off) and in `live --plan` (`--no-watch`).
+
+```
+settled frame → scene.SceneWatcher (LAB difference with the last look and with the step's start, a few ms)
+              → nothing changed since the last look → the model is not asked
+              → the model sees one picture: the whole view with the change boxed in yellow,
+                then that area at the step's start and now, zoomed
+              → a mistake comes back as problem + fix, spoken as is, with correction.box
+              → the live page outlines the box on the camera view
+```
+
+- **Fewer, faster looks.** The model is asked only when the view changed, so the usual 4 s between
+  looks drops to 1 s in web sessions: a part put down right after a look is judged at once.
+- **Misplaced parts.** Comparing with the step's start shows each part where it is now; the before panel
+  shows that spot empty. The prompt asks for where the part is and where it should go.
+- **Lighting.** Lightness counts half and is matched first: a light flicker or a cloud is not a change.
+  More than 60% of the view changing (camera bumped) gives no box; the model sees the whole frame.
+- **Try it:** `python -m jarvis_loop.scenedemo` (scripted, no model), or `--judge ollama|openai|gemini`
+  to time a real model on the same frames; `--save out/` writes what the model was shown.
+- **Who names the parts.** `JARVIS_RECOGNIZER=ollama|openai|gemini` picks the model behind
+  `/api/vision/recognize` (and step-check, sizes, designs), so the local Qwen-VL can name parts too.
+
 ## How to test (Ertan)
 
 **1. Unit tests and the synthetic demo** (no camera, model or key):
@@ -304,10 +330,12 @@ Write down what failed, the lighting and the camera angle.
 - `MonitorPipeline` drops uncertain frames, so "I can't see the build" is never reported.
 - Plan steps are judged from a single photo with no smoothing over frames, so a wrong "done" is
   possible; `n` and the confidence threshold (0.6) are the safeguards.
+- The scene watcher has been tested on synthetic frames only. It assumes a still camera; a hand
+  still in view when the table settles is boxed as a change.
 - The plan path has been tested with a fake vision model and a stand-in instruction server, not
   yet with real Gemini, real Ollama or a real camera.
 - `FrameGate` measures motion in grayscale. A red brick on a green plate has almost the same
   brightness, so a change with no hand in view (a brick sliding, a color-only change) may not
   re-trigger a check. Placing a brick by hand does trigger it.
 
-Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page · 5 fast breadboard corrections (this). What was fixed along the way: [FIXES.md](FIXES.md).
+Phases: 1 engine · 2 real camera · 3 Gemini and voice · 3b generated plans · 4 output API for the web page · 5 fast breadboard corrections · 6 what changed in the view, for any task (this). What was fixed along the way: [FIXES.md](FIXES.md).

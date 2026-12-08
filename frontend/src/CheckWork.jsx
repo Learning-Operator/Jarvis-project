@@ -1,6 +1,5 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sayCorrection } from "./voice/speaker.js";
-import { useRef, useState } from "react";
 
 // "Check my work": send a photo of the workspace and ask whether this step looks done.
 // The answer is the vision model's judgement from one photo, and the card says so.
