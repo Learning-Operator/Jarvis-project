@@ -304,6 +304,7 @@ class PlanPipeline:
         self._pending = False           # a "judge" job is out
         self._confirm_pending = False
         self._look_box: Optional[List[int]] = None   # where the change was when the model was last asked
+        self._held: Tuple[Any, Any] = (None, None)    # (crop, box) of the settle still waiting for a look
         self.checks = 0                 # how many times the judge has been asked
         self.fast_checks = 0            # how many board checks gave a verdict
 
@@ -322,6 +323,7 @@ class PlanPipeline:
                 self._wanted = settled = True
             elif self.gate.last_motion > self.gate.motion_threshold:
                 self._wanted = False    # things are moving again: wait for the next settle
+                self._held = (None, None)
         started = self.clock()
         crop, fast_timings, box = None, {}, None
         if self.fast is not None and (settled or self._forced or self.gate is None):
@@ -344,6 +346,9 @@ class PlanPipeline:
             if out.change is not None:
                 crop = out.change.crop
                 box = getattr(out.change, "box", None)
+            self._held = (crop, box)
+        elif self._wanted:
+            crop, box = self._held      # a settle that waited out min_interval keeps what it found
         if not self._forced:
             if not self._wanted:
                 return None
@@ -356,6 +361,7 @@ class PlanPipeline:
         self._last_check = timestamp
         self.checks += 1
         self._look_box = box if crop is not None else None
+        self._held = (None, None)
         look = self._look(frame, crop, self.step)
         if self.runner is not None:
             from .background import Job

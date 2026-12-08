@@ -159,6 +159,17 @@ class PipelineTests(unittest.TestCase):
         x0, y0, x1, y1 = r.correction["box"]
         self.assertTrue(430 <= x0 <= 445 and 495 <= x1 <= 510, r.correction["box"])
 
+    def test_a_settle_inside_the_interval_keeps_its_crop_and_box(self):
+        self.p.min_interval = 1.0
+        self.hold(with_parts([PLACED]), 3)                 # settles and is looked at at t=0.75
+        red = with_parts([PLACED, (440, 300, 60, 30, RED)])
+        results = self.hold(red, 3)                        # put down at 1.0, settled at 1.5: too soon
+        self.assertEqual((len(self.judge.calls), results), (1, []))
+        results = self.hold(red, 1)                        # 1.75: a plain frame, but the settle's crop is kept
+        self.assertEqual(len(self.judge.calls), 2)
+        self.assertEqual(self.judge.calls[1][2], "scene")
+        self.assertIsNotNone(results[0].correction["box"])
+
     def test_a_judge_without_crop_gets_whole_frames(self):
         class Plain:
             name = "plain"
