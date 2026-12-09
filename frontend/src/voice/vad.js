@@ -1,7 +1,7 @@
 // Energy-based voice activity detector. Feed it frames; it says when an utterance starts and ends.
 // Adaptive noise floor so a fan or a quiet room both work. Pure logic, testable.
 export class Vad {
-  constructor({ frameMs = 20, startMs = 140, endMs = 360, minRms = 0.012, ratio = 2.8, maxMs = 60000 } = {}) {
+  constructor({ frameMs = 20, startMs = 100, endMs = 620, minRms = 0.012, ratio = 2.8, maxMs = 60000 } = {}) {
     Object.assign(this, { frameMs, startMs, endMs, minRms, ratio, maxMs });
     this.floor = 0.001; this.run = 0; this.quiet = 0; this.active = false; this.total = 0;
   }

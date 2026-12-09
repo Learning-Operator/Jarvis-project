@@ -125,12 +125,20 @@ class StepSpec:
     index: int                 # 1-based
     instruction: str
     adds: List[Entity]         # entities that appear in this step
+    expected_result: str = ""
+    title: str = ""
+    action_type: str = ""
+    reference: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "index": self.index,
             "instruction": self.instruction,
             "adds": [e.to_dict() for e in self.adds],
+            **({"expected_result": self.expected_result} if self.expected_result else {}),
+            **({"title": self.title} if self.title else {}),
+            **({"action_type": self.action_type} if self.action_type else {}),
+            **({"reference": self.reference} if self.reference else {}),
         }
 
 
@@ -142,6 +150,7 @@ class BuildSpec:
     name: str
     steps: List[StepSpec]
     domain: str = DEFAULT_DOMAIN
+    meta: Dict[str, Any] = field(default_factory=dict)
 
     def expected_through(self, step: int) -> List[Entity]:
         """All entities that should exist once ``step`` is complete."""
@@ -160,6 +169,10 @@ class BuildSpec:
                 index=int(s["index"]),
                 instruction=s.get("instruction", ""),
                 adds=[Entity.from_dict(e) for e in s["adds"]],
+                expected_result=str(s.get("expected_result") or ""),
+                title=str(s.get("title") or ""),
+                action_type=str(s.get("action_type") or ""),
+                reference=str(s.get("reference") or ""),
             )
             for s in d["steps"]
         ]
@@ -168,12 +181,14 @@ class BuildSpec:
             name=d.get("name", d["build_id"]),
             steps=steps,
             domain=d.get("domain", DEFAULT_DOMAIN),
+            meta=dict(d.get("meta") or {}),
         )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "schema_version": SCHEMA_VERSION,
             "domain": self.domain,
+            **({"meta": dict(self.meta)} if self.meta else {}),
             "build_id": self.build_id,
             "name": self.name,
             "steps": [s.to_dict() for s in self.steps],

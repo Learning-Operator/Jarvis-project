@@ -319,13 +319,13 @@ class GeminiJudgeTests(unittest.TestCase):
         self.assertIn("Current step 1 of 5", prompt)
 
     @unittest.skipIf(cv2 is None, "numpy/opencv not installed")
-    def test_camera_frames_are_sent_as_small_jpegs(self):
+    def test_camera_frames_preserve_detail_with_a_bounded_jpeg_size(self):
         sent = {}
         frame = np.full((1500, 2000, 3), 128, np.uint8)
         GeminiStepJudge(self.recognizer(sent)).judge(frame, plan(), 1)
         data = base64.b64decode(sent["body"]["contents"][0]["parts"][1]["inline_data"]["data"])
         decoded = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-        self.assertEqual(decoded.shape[:2], (768, 1024))
+        self.assertEqual(decoded.shape[:2], (1440, 1920))
 
     def test_an_unusable_reply_reaches_the_user_as_a_warning(self):
         client = mock.Mock(spec=["ask_about_image", "model"])

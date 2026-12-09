@@ -430,3 +430,11 @@ body {
     transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
   }
 }
+
+.vp-fix input.vp-part-color { flex: 0 1 140px; }
+
+.vp-guide-editor { margin:20px 0; border:1px solid var(--line); border-radius:12px; padding:16px; }
+.vp-guide-editor summary { cursor:pointer; font-weight:600; }
+.vp-guide-edit-step { padding:16px 0; border-bottom:1px solid var(--line); }
+.vp-guide-edit-step label { display:block; margin:8px 0; }
+.vp-guide-edit-step textarea { width:100%; box-sizing:border-box; display:block; margin-top:6px; background:#111; color:inherit; border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; }

@@ -3,17 +3,20 @@ import "./vision.css";
 import "./live.css";
 import {
   applyAnswer, cameraError, confirmStep, fetchSessionState, emptyLive, endSession, fetchLiveStatus, progress, sendFrame,
-  sendText, sendAudioStream, sendReferenceFrame, advanceAfterSpeech, prepareTransition, generateReferenceModel, referenceModelStatus, setGuidancePace, interruptConversation, spokenText, startSession, verdictLabel,
+  stepFitNote, previousStep, beginGuidance, sendText, sendAudioStream, sendReferenceFrame, advanceAfterSpeech, prepareTransition, generateReferenceModel, referenceModelStatus, setGuidancePace, interruptConversation, spokenText, startSession, verdictLabel,
 } from "./live.js";
+import { captureSize, focusCameraTrack } from "./camera-frame.js";
 import CircuitView from "./CircuitView.jsx";
 import Viewer from "./Viewer.jsx";
 import VoiceBar from "./VoiceBar.jsx";
 import BoardCalibration from "./BoardCalibration.jsx";
 import { speaker, prefetchSpeech, discardPreparedSpeech } from "./voice/speaker.js";
 import { calibrateBoard } from "./live.js";
+import { readTranscript, appendTranscript, transcriptText } from "./transcript.js";
+import { stepReview, stepAnnouncement, referenceData } from "./guide-review.js";
 
 const FRAME_EVERY_MS = 250; // the server looks only when the table settles; this is just the sampling rate
-const FRAME_WIDTH = 1280;
+const FRAME_MAX_EDGE = 1920;
 
 function stopTracks(stream) {
   if (stream) stream.getTracks().forEach((track) => track.stop());
@@ -21,7 +24,12 @@ function stopTracks(stream) {
 
 // The live loop on the page: Jarvis follows the plan through the camera, says what to do next,
 // points out mistakes, and answers what the user types or says.
-export default function LivePanel({ plan, build, visible = true }) {
+export default function LivePanel({ plan: initialPlan, build: initialBuild, visible = true, onPlanRevision }) {
+  const [plan, setActivePlan] = useState(initialPlan);
+  const appliedPlanRevision = useRef(initialPlan.meta?.live_plan_revision || 0);
+  const build = plan.meta?.live_plan_revision ? undefined : initialBuild;
+  const obsoletePhotoGuide = plan.meta?.source === "build_walkthrough"
+    && plan.meta?.reference_build?.build_id === "photo_original_guide" && !plan.meta?.visual_context?.length;
   const [status, setStatus] = useState(null);
   const [sessionId, setSessionId] = useState(null);
   const [live, setLive] = useState(emptyLive);
@@ -50,14 +58,18 @@ export default function LivePanel({ plan, build, visible = true }) {
   const animationBatchSession=useRef(null);
 
   const videoRef = useRef(null);
-  const frameHeightRef = useRef(0); // height of the frames sent (their width is FRAME_WIDTH): correction boxes use it
-  const [frameHeight, setFrameHeight] = useState(0);
+  const frameSizeRef = useRef({width:0,height:0});
+  const [frameSize,setFrameSize] = useState({width:0,height:0});
   const canvasRef = useRef(null);
   const logRef = useRef(null);
   const streamRef = useRef(null);
   const voiceActiveRef = useRef(false);
   const hintStepRef = useRef(null);
+  const [savedTranscript, setSavedTranscript] = useState(() => readTranscript(localStorage));
+  const [transcriptNote, setTranscriptNote] = useState("");
   const hintSpokenAtRef=useRef(0);
+  const pendingStartRef = useRef(null);
+  const announcedStartRef = useRef(null);
   const deferredCorrectionRef = useRef(null);
   const interruptBarrierRef=useRef(Promise.resolve());
   const autoSpeechAfter=useRef(0);
@@ -109,11 +121,11 @@ export default function LivePanel({ plan, build, visible = true }) {
   }, [status?.ready]);
 
   useEffect(() => {
-    if (visible && status?.ready && !preparedOnce.current) {
+    if (visible && status?.ready && !obsoletePhotoGuide && !preparedOnce.current) {
       preparedOnce.current = true;
       void start();
     }
-  }, [status?.ready,visible]);
+  }, [status?.ready,visible,obsoletePhotoGuide]);
 
   useEffect(() => {
     if (!visible || !sessionId || !live.state?.guidance_started || animationBatchSession.current===sessionId) return;
@@ -236,31 +248,66 @@ export default function LivePanel({ plan, build, visible = true }) {
     if (!state?.completion?.pending || !idRef.current || state.paused) return;
     const id=idRef.current,key=`${id}:${state.step}`;
     if (!force && (Date.now()<autoSpeechAfter.current || (!autoAdvanceRef.current && !state.advance_requested)
-        || voiceActiveRef.current || speaker.speaking || transitionKeyRef.current===key
+        || voiceActiveRef.current || transitionKeyRef.current===key
         || transitionBlockedRef.current===key)) return;
     const userTurn=conversationTurnRef.current;
     transitionKeyRef.current=key;
     try {
-      const prepared=await prepareTransition(id,state.step);
       if (idRef.current!==id || userTurn!==conversationTurnRef.current) return;
-      if (!prepared.ready) {transitionKeyRef.current=null;absorb(prepared);return;}
       const committed=await advanceAfterSpeech(id,state.step);
       if (idRef.current!==id) return;
       const moved=committed.state?.step!==state.step || committed.state?.finished;
+      if (!moved) transitionKeyRef.current = null;
       absorb(committed);
       if (moved && userTurn===conversationTurnRef.current && speakRef.current && !quietModeRef.current) {
-        speaker.say(state.completion.speech || "Let's continue.",{ttlMs:12000,key:`committed-step-${state.step}`});
+        const nextStep = plan.steps[(committed.state?.step || 1) - 1];
+        pendingStartRef.current = { id, step:committed.state.step, finished:committed.state.finished,
+          text:committed.state.finished ? ((plan.meta?.incomplete_target || ["partial","needs_review"].includes(plan.meta?.guide_status))
+            ? "That covers the available steps." : "Task complete. Nice work.") : (nextStep ? stepAnnouncement(nextStep) : state.completion.speech) };
+
       }
     } catch(err) {
-      transitionKeyRef.current=null;transitionBlockedRef.current=key;
+      transitionKeyRef.current=null;transitionBlockedRef.current=null;
       if (err.status===404) void expireSession();else setError(err.message);
     }
   }
 
   function absorb(answer, { conversationSpoken = false } = {}) {
+    if (answer.state?.plan && answer.state.plan_revision > appliedPlanRevision.current) {
+      appliedPlanRevision.current = answer.state.plan_revision;
+      setActivePlan(answer.state.plan);
+      onPlanRevision?.(answer.state.plan);
+      discardPreparedSpeech();
+      pendingStartRef.current = null;
+      transitionKeyRef.current = transitionBlockedRef.current = null;
+      referenceAbort.current?.abort();
+      setReferenceLoading(false);
+      referenceAttempt.current = null;
+      animationBatchSession.current = null;
+      setGeneratedReference(null); setStepAnimations({}); setReferenceError("");
+    }
+    const justStarted = !liveRef.current.state?.guidance_started && answer.state?.guidance_started;
+    if (justStarted) {
+      const step = plan.steps[(answer.state.step || 1) - 1];
+      pendingStartRef.current = { id: idRef.current, step: answer.state.step || 1,
+        text: step ? stepAnnouncement(step) : "" };
+    }
     const next = applyAnswer(liveRef.current, answer);
     liveRef.current = { lines: next.lines, state: next.state, lastSeq: next.lastSeq };
     setLive(liveRef.current);
+    if (next.fresh.length) {
+      const sequences = new Set(next.fresh.map((event) => event.seq));
+      const entries = next.lines.filter((line) => sequences.has(line.seq) && line.tone !== "quiet")
+        .map((line) => ({ ...line, id: `${idRef.current}:${line.seq}`, task: plan.title, at: new Date().toISOString() }));
+      try { setSavedTranscript(appendTranscript(localStorage, entries)); }
+      catch {
+        setSavedTranscript((previous) => {
+          const known = new Set(previous.map((line) => line.id));
+          return [...previous, ...entries.filter((line) => !known.has(line.id))];
+        });
+        setTranscriptNote("Transcript storage is full. Download your transcript to keep a copy.");
+      }
+    }
     quietModeRef.current=Boolean(next.state?.quiet_mode);
     if (!next.state?.completion?.pending) {
       transitionKeyRef.current = transitionBlockedRef.current = null;
@@ -273,6 +320,7 @@ export default function LivePanel({ plan, build, visible = true }) {
       if (event.source!=="conversation" && (Date.now()<autoSpeechAfter.current || speaker.speaking)) return;
       // Streamed answers have their own playback. Event polling is a transcript, never a second voice queue.
       if (event.source === "conversation") return;
+      if (justStarted && event.kind === "step") return; // durable startup playback handles this once
       const text = spokenText(event);
       if (!text) return;
       if (event.kind === "step" || event.kind === "finished") speaker.bargeIn();
@@ -285,16 +333,32 @@ export default function LivePanel({ plan, build, visible = true }) {
         speaker.say(text,{ttlMs:10000,channel:"conversation",group});
       } else speaker.say(text, correction ? { priority: 1, ttlMs: 1500, key: "correction" } : { ttlMs: 15000 });
     });
-    if (!next.state?.paused && next.state?.view_hint && next.state.seen_status === "uncertain" && speakRef.current && !quietModeRef.current
-        && !voiceActiveRef.current && !speaker.speaking && Date.now()>=autoSpeechAfter.current && Date.now()-hintSpokenAtRef.current>=45000 && hintStepRef.current !== next.state.step) {
-      hintStepRef.current = next.state.step;
-      hintSpokenAtRef.current=Date.now();
-      speaker.say(next.state.view_hint, { ttlMs: 3000, key: "view-hint" });
-    }
-    if (next.state?.seen_status && next.state.seen_status !== "uncertain") hintStepRef.current = null;
     announceTransition(next.state);
     if (next.state && next.state.finished) stopCamera(); // nothing left to watch
   }
+
+  // A wake phrase ends inside the speech cooldown. Keep its first instruction until it can play.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const pending = pendingStartRef.current;
+      if (!pending || !visible) return;
+      const state = liveRef.current.state;
+      if (pending.id !== idRef.current || state?.step !== pending.step || state?.quiet_mode) {
+        pendingStartRef.current = null;
+        return;
+      }
+      const key = `${pending.id}:${pending.step}:${pending.finished ? "finished" : "step"}`;
+      if (announcedStartRef.current === key) { pendingStartRef.current = null; return; }
+      if (!speakRef.current || state?.paused || voiceActiveRef.current || speaker.speaking
+          || Date.now() < autoSpeechAfter.current) return;
+      if (pending.text) {
+        announcedStartRef.current = key;
+        pendingStartRef.current = null;
+        speaker.say(pending.text, { ttlMs: 15000, key: `start-${key}` });
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [visible]);
 
   // Progress is server state, not dependent on a successful image upload or an audio response.
   useEffect(() => {
@@ -344,11 +408,10 @@ export default function LivePanel({ plan, build, visible = true }) {
       const canvas = canvasRef.current;
       if (calibrationRef.current || inflightRef.current || !video || !canvas || video.readyState < 2 || !video.videoWidth) return;
       inflightRef.current = true;
-      canvas.width = FRAME_WIDTH;
-      canvas.height = Math.round((video.videoHeight / video.videoWidth) * FRAME_WIDTH);
-      if (frameHeightRef.current !== canvas.height) {
-        frameHeightRef.current = canvas.height;
-        setFrameHeight(canvas.height);
+      const size=captureSize(video.videoWidth,video.videoHeight,FRAME_MAX_EDGE);
+      canvas.width=size.width;canvas.height=size.height;
+      if (frameSizeRef.current.width!==size.width || frameSizeRef.current.height!==size.height) {
+        frameSizeRef.current=size;setFrameSize(size);
       }
       canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
       canvas.toBlob(async (blob) => {
@@ -370,7 +433,7 @@ export default function LivePanel({ plan, build, visible = true }) {
         } finally {
           inflightRef.current = false;
         }
-      }, "image/jpeg", 0.85);
+      }, "image/jpeg", 0.94);
     }, FRAME_EVERY_MS);
     return () => clearInterval(timer);
   }, [sessionId, cameraOn, finished, checkInterval]);
@@ -386,7 +449,7 @@ export default function LivePanel({ plan, build, visible = true }) {
     let timeout;
     try {
       const requestedStream = navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment", width: { ideal: 1280 } }, audio: false,
+        video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 24, max: 30 } }, audio: false,
       }).then((stream) => {
         if (generation !== cameraGeneration.current || idRef.current !== requestedSession) {
           stopTracks(stream);
@@ -402,6 +465,7 @@ export default function LivePanel({ plan, build, visible = true }) {
       })]);
       if (idRef.current !== requestedSession || generation !== cameraGeneration.current) { stopTracks(stream); return; }
       streamRef.current = stream;
+      void focusCameraTrack(stream.getVideoTracks()[0]);
       setCameraOn(true);
     } catch (err) {
       if (idRef.current === requestedSession) setCameraNote(err.name === "Error" ? err.message : cameraError(err));
@@ -411,6 +475,7 @@ export default function LivePanel({ plan, build, visible = true }) {
   }
 
   async function start() {
+    if (obsoletePhotoGuide) { setError("This old photo guide has no original visual references. Regenerate it from Project; its previous attachment instructions are not reliable."); return; }
     setStarting(true);
     setError("");
     speaker.bargeIn();
@@ -443,6 +508,11 @@ export default function LivePanel({ plan, build, visible = true }) {
   }
 
   async function expireSession() {
+    if (obsoletePhotoGuide) {
+      end();
+      setError("The old photo guide cannot resume without its original visual references. Regenerate it from Project.");
+      return;
+    }
     if (recovering.current) return;
     recovering.current=true;
     const previous=liveRef.current.state;
@@ -496,6 +566,17 @@ export default function LivePanel({ plan, build, visible = true }) {
     }
   }
 
+  async function currentViewBlob() {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || !video.videoWidth) return null;
+    // Separate canvas: the periodic capture loop must not overwrite this turn's photo.
+    const canvas = document.createElement("canvas");
+    const size=captureSize(video.videoWidth,video.videoHeight,FRAME_MAX_EDGE);
+    canvas.width=size.width;canvas.height=size.height;
+    canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.94));
+  }
+
   async function submit(event) {
     event.preventDefault();
     const words = text.trim();
@@ -505,7 +586,11 @@ export default function LivePanel({ plan, build, visible = true }) {
     await interruptBarrierRef.current;
     voiceActiveRef.current=false;
     autoSpeechAfter.current=Date.now()+1500;
-    await act("say", () => sendText(sessionId, words));
+    const view = await currentViewBlob();
+    await act("say", async () => {
+      if (view && sessionId === idRef.current) await sendFrame(sessionId, view, false, checkInterval);
+      return sendText(sessionId, words);
+    });
   }
 
   async function askAudio(blob, signal, callbacks = {}) {
@@ -515,6 +600,8 @@ export default function LivePanel({ plan, build, visible = true }) {
     let accepted = false, detailed = false, spokenCount = 0, spokenChars = 0;
     await interruptBarrierRef.current;
     if (signal?.aborted || turn!==conversationTurnRef.current) return null;
+    const view = await currentViewBlob();
+    if (signal?.aborted || turn !== conversationTurnRef.current) return null;
     const answer = await sendAudioStream(sessionId, blob, signal, turn, (packet) => {
       if (signal?.aborted || idRef.current !== sessionId || turn!==conversationTurnRef.current) return;
       if (packet.type === "relevance") {
@@ -540,6 +627,11 @@ export default function LivePanel({ plan, build, visible = true }) {
           setSpeechNote("Paused. Take your time; say “continue” when you’re ready.");
         } else setSpeechNote("");
       }
+      if (packet.type === "progress" && packet.state) absorb({state:packet.state,events:[]});
+      if (packet.type === "plan_revision" && packet.state) {
+        absorb({state:packet.state,events:[]});
+        setSpeechNote("Guide updated to match your correction.");
+      }
       if (packet.type === "transcript") {
         detailed = /\b(explain|why|detail|walk me through|tell me more)\b/i.test(packet.text);
         callbacks.onTranscript?.(packet.text);
@@ -553,13 +645,13 @@ export default function LivePanel({ plan, build, visible = true }) {
           speaker.say(packet.text,{ ttlMs:detailed ? 45000 : 12000, channel:"conversation", group });
         }
       }
-    },callbacks.assistantSpeech || "").catch((err) => {
+    },callbacks.assistantSpeech || "",view).catch((err) => {
       if (err.status===404 && idRef.current===sessionId) void expireSession();
       throw err;
     });
     if (signal?.aborted || idRef.current !== sessionId || turn!==conversationTurnRef.current || (accepted && turn !== acceptedTurnRef.current)) return null;
     voiceActiveRef.current = false;
-    autoSpeechAfter.current=Date.now()+1500;
+    autoSpeechAfter.current=Date.now()+(!wasStarted && answer.state?.guidance_started ? 250 : 1500);
     absorb(answer,{ conversationSpoken:wasStarted });
     speakCommittedNavigation(answer,group,spokenCount>0);
     return answer;
@@ -576,8 +668,8 @@ export default function LivePanel({ plan, build, visible = true }) {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video?.videoWidth || !canvas) return;
-    canvas.width = FRAME_WIDTH;
-    canvas.height = Math.round(video.videoHeight / video.videoWidth * FRAME_WIDTH);
+    const size=captureSize(video.videoWidth,video.videoHeight,FRAME_MAX_EDGE);
+    canvas.width=size.width;canvas.height=size.height;
     canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
     calibrationRef.current = true;
     setCalibration({ src: canvas.toDataURL("image/jpeg"), width: canvas.width, height: canvas.height });
@@ -602,6 +694,7 @@ export default function LivePanel({ plan, build, visible = true }) {
 
   return (
     <div className="vp-shell lv-shell">
+      {obsoletePhotoGuide && <p className="vp-warn" role="alert">This older photo guide lacks the original parts and target images. Return to Project and regenerate it before continuing the assembly.</p>}
       <header className="lv-session-heading">
         <div><p className="workspace-eyebrow">LIVE WORKSPACE</p><h2>{plan.title}</h2></div>
         {sessionId ? <button type="button" className="vp-ghost" onClick={end}>End session</button>
@@ -613,7 +706,7 @@ export default function LivePanel({ plan, build, visible = true }) {
           <div className={`vp-frame lv-frame ${cameraOn ? "" : "off"}`}>
             <video ref={videoRef} muted playsInline aria-label="Your camera"
               />
-            {cameraOn && <CorrectionBox correction={state.correction} frameHeight={frameHeight} />}
+            {cameraOn && <CorrectionBox correction={state.correction} frameSize={frameSize} />}
             {!cameraOn && <div className="lv-nocam"><span className="lv-camera-glyph" />
               <p>{finished ? "Task complete" : "Your workspace"}</p>
               {!finished && <span>Enable the camera; guidance waits for your start phrase.</span>}
@@ -688,7 +781,18 @@ export default function LivePanel({ plan, build, visible = true }) {
 
         <div className="lv-side">
           <section>
+            {waitingForStart && <button className="vp-go" type="button" disabled={!sessionId || Boolean(busy)}
+              onClick={async () => {
+                voiceActiveRef.current = false;
+                autoSpeechAfter.current = 0;
+                await act("start", () => beginGuidance(sessionId));
+              }}>Start guidance</button>}
             {state.guidance_started && <div className="lv-pace-controls">
+              <button className="vp-ghost" type="button" disabled={Boolean(busy) || state.step<=1} onClick={async()=>{
+                speaker.bargeIn();
+                await act("back",()=>previousStep(sessionId,state.step));
+                if(!cameraOn) await startCamera();
+              }}>Previous step</button>
               <button className="vp-ghost" type="button" onClick={() => {
                 speaker.bargeIn();
                 act("pace",() => setGuidancePace(sessionId,state.paused ? "resume" : "pause"));
@@ -704,7 +808,9 @@ export default function LivePanel({ plan, build, visible = true }) {
             {!finished && current && (
               <>
                 <h3 className="lv-current-title">{current.title}</h3>
+                {stepReview(current) && <p className="vp-warn">Review this connection before automatic verification. {(referenceData(current).review_issues || []).join(" ")}</p>}
                 <p className="tp-expect">{current.expected_result}</p>
+                {stepFitNote(current) && <p className="vp-caption">Inferred connection · {stepFitNote(current)}</p>}
 
               </>
             )}
@@ -722,10 +828,24 @@ export default function LivePanel({ plan, build, visible = true }) {
           </section>
 
           <section>
+            {plan.meta?.guide_status === "partial" && <p className="vp-warn">Partial guide · some part connections are unresolved. Completing these steps does not finish the target build.</p>}
             <h3 className="vp-group">Conversation</h3>
+            <div className="vp-actions">
+              <button type="button" className="vp-ghost" disabled={!savedTranscript.length} onClick={async () => {
+                try { await navigator.clipboard.writeText(transcriptText(savedTranscript)); setTranscriptNote("Transcript copied."); }
+                catch { setTranscriptNote("Copy was unavailable. Use Download transcript."); }
+              }}>Copy transcript</button>
+              <button type="button" className="vp-ghost" disabled={!savedTranscript.length} onClick={() => {
+                const url = URL.createObjectURL(new Blob([transcriptText(savedTranscript)], { type: "text/plain" }));
+                const link = document.createElement("a"); link.href = url; link.download = "jarvis-transcript.txt"; link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}>Download transcript</button>
+            </div>
+            {transcriptNote && <p role="status">{transcriptNote}</p>}
+            <p className="vp-caption">Saved on this browser across restarts. Copy or download includes the full history.</p>
             <ol className="lv-log" ref={logRef} role="log" aria-live="polite" aria-label="Conversation with Jarvis">
-              {live.lines.filter((line) => line.tone !== "quiet").slice(-8).map((line) => (
-                <li key={line.seq} className={`lv-line ${line.who} ${line.tone}`}>
+              {savedTranscript.map((line) => (
+                <li key={line.id} className={`lv-line ${line.who} ${line.tone}`}>
                   <span className="lv-who">{line.who === "you" ? "You" : "Jarvis"}</span>
                   <span className="lv-text">{line.text}{line.note && <small>{line.note}</small>}</span>
                 </li>
@@ -771,12 +891,12 @@ export default function LivePanel({ plan, build, visible = true }) {
 
 // Outline where Jarvis saw the mistake. The box is in the pixels of the frames sent to the server; the
 // SVG uses the same coordinates and "slice", which crops exactly like the video's object-fit: cover.
-function CorrectionBox({ correction, frameHeight }) {
+function CorrectionBox({ correction, frameSize }) {
   const box = correction && correction.box;
-  if (!box || box.length !== 4 || !frameHeight) return null;
+  if (!box || box.length !== 4 || !frameSize.height || !frameSize.width) return null;
   const [x0, y0, x1, y1] = box;
   return (
-    <svg className="lv-correction" viewBox={`0 0 ${FRAME_WIDTH} ${frameHeight}`} preserveAspectRatio="xMidYMid slice"
+    <svg className="lv-correction" viewBox={`0 0 ${frameSize.width} ${frameSize.height}`} preserveAspectRatio="xMidYMid slice"
          aria-label={correction.say ? `Fix here: ${correction.say}` : "Fix here"} role="img">
       <rect x={x0} y={y0} width={Math.max(1, x1 - x0)} height={Math.max(1, y1 - y0)} rx="6" />
     </svg>

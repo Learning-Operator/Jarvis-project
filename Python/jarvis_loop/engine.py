@@ -259,7 +259,9 @@ class LoopEngine:
 
     def _step_event(self, t: float) -> LoopEvent:
         step = self.step
-        return LoopEvent("step", t, step.index, f"Step {step.index} of {len(self.build.steps)}: " + (getattr(step,"spoken_instruction","") or step.instruction),
+        from jarvis_vision.part_facts import reviewed_step_speech
+        instruction = reviewed_step_speech(step)
+        return LoopEvent("step", t, step.index, f"Step {step.index} of {len(self.build.steps)}: " + instruction,
                          source="rules")
 
     def _advice(self, t: float, trigger: str, narration: str = "") -> LoopEvent:

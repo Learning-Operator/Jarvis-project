@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  applyAnswer, cameraError, emptyLive, lineFor, progress, sendFrame, sendText, spokenText, startSession, verdictLabel,
+  planFromBuild, applyAnswer, cameraError, emptyLive, lineFor, progress, sendFrame, sendText, spokenText, startSession, verdictLabel,
 } from "./live.js";
 
 const ev = (seq, kind, text, extra = {}) => ({ seq, kind, text, t: 0, step: 1, ...extra });
@@ -105,4 +105,32 @@ test("an unreachable server is explained", async (t) => {
 
 test("temporary visual service failures stay silent", () => {
   assert.equal(spokenText({kind: "warning", source: "vision unavailable", text: "Retrying automatically"}), "");
+});
+
+
+test("photo-guided completion uses the visible result, not the materials list", () => {
+  const plan = planFromBuild({ build_id: "car", name: "Finish car", domain: "anything", steps: [
+    { index: 1, title: "Attach trim", instruction: "Seat the trim.", action_type: "assembly",
+      expected_result: "Both trim pieces sit flush on the chassis.", adds: [] },
+    { index: 2, instruction: "Show the underside connectors.", adds: [] },
+  ] });
+  assert.equal(plan.steps[0].expected_result, "Both trim pieces sit flush on the chassis.");
+  assert.equal(plan.steps[0].title, "Attach trim");
+  assert.equal(plan.steps[1].expected_result, "Show the underside connectors.");
+});
+
+
+test("walkthrough materials use the backend quantity schema", () => {
+  const plan = planFromBuild({build_id:"car", name:"Car", domain:"anything", steps:[
+    {index:1,instruction:"Attach trim.",expected_result:"Trim is seated.",adds:[
+      {kind:"tile_1x4",attributes:{color:"blue",count:2},location:[0]}]}]});
+  assert.equal(plan.materials[0].quantity,"2");
+  assert.equal(plan.materials[0].kind,"material");
+});
+
+
+test("original parts and target references stay attached to live guidance", () => {
+ const assets=[{id:"abc",label:"source"},{id:"def",label:"target"}];
+ const plan=planFromBuild({build_id:"car",name:"Car",domain:"anything",meta:{visual_context:assets},steps:[{index:1,instruction:"Attach trim.",adds:[]}]});
+ assert.deepEqual(plan.meta.visual_context,assets);
 });

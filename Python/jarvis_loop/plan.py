@@ -67,11 +67,13 @@ class StepJudgement(VerificationResult):
     transition_speech: Optional[str] = None
     step_action: str = "stay"
     direction_verified: bool = False
+    placement_observation: Dict[str, Any] = field(default_factory=dict)
     observed: Dict[str, Dict[str, str]] = field(default_factory=dict)   # board check: item -> end -> hole
 
     def to_dict(self) -> Dict[str, Any]:
         out = {**super().to_dict(), "seen": self.seen, "problem": self.problem, "fix": self.fix,
                "method": self.method}
+        if self.placement_observation:out["placement_observation"]=self.placement_observation
         if self.correction:
             out["correction"] = self.correction
         return out
@@ -161,11 +163,14 @@ def judge_prompt(plan: TaskInstructions, step: int, crop: Any = False) -> str:
         f"Current step {step} of {len(plan.steps)}: {this.instruction}",
         f"When this step is done correctly the camera should see: {this.expected_result}",
     ]
+    if plan.meta.get("user_confirmed_facts"):
+        lines.append("USER-CONFIRMED IDENTITY/ORIENTATION (override guessed module roles): " +
+                     json.dumps(plan.meta["user_confirmed_facts"]))
     if this.common_mistakes:
         lines.append("Mistakes people often make at this step: " + "; ".join(this.common_mistakes))
     if this.reference:
-        lines += ["Exact reference for this step, computed from the build plan (use it to judge positions,"
-                  " orientation and which parts are attached or connected; the photo will not show coordinates):",
+        lines += ["Proposed reference for this step, computed from the build plan (may contain generated assumptions; actual photos and user-confirmed roles override it). Use visible evidence for positions,"
+                  " orientation and which parts are attached or connected; the photo will not show coordinates.",
                   this.reference]
     if nxt:
         lines.append(f"The step after this one: {nxt.instruction}")
@@ -177,6 +182,12 @@ def judge_prompt(plan: TaskInstructions, step: int, crop: Any = False) -> str:
         "Align object landmarks before translating model directions into camera directions. "
         "A rotated camera or rotated workpiece does not itself mean the task is wrong. "
         "Never invent a dimension or joint angle that the image cannot establish.",
+        "Identify assembled modules using multiple visible landmarks, not black color alone. "
+        "If identity or connector geometry cannot be distinguished, report unclear instead of "
+        "claiming the user chose the wrong section. Rotation of a whole rigid assembly on the "
+        "table is not a construction error unless a specified connection requires that alignment. "
+        "Use image-left/image-right or named visible landmarks; do not infer the user's body "
+        "position, their left/right, or clockwise rotations from an unknown viewing side.",
         "Choose the state of the CURRENT step:",
         "Break its expected_result into all required visual checks. Report each in checks as "
         "{feature, visible:boolean, satisfied:boolean, evidence:one concrete observation}. Include "
@@ -195,6 +206,16 @@ def judge_prompt(plan: TaskInstructions, step: int, crop: Any = False) -> str:
         '- "in_progress": nothing is wrong, the step is simply not finished or not started.',
         '- "unclear": the photo cannot show it (blurry, blocked by a hand, out of frame, not visible from here).',
         "Not having done the step yet is in_progress, not a mistake.",
+        "Correctly completed later steps are allowed. Never call an already attached later component "
+        "a mistake merely because its scheduled step is in the future; require a visible physical conflict. "
+        "An open cockpit, deliberate slot, or spacing between chassis rails is not an unengaged joint. "
+        "Report a connector gap only if you can identify both mating surfaces and visible separation "
+        "at that joint. Hidden engagement or occlusion means unclear, not a confident detach/reattach command.",
+        "For an inspection action, judge only whether the specifically requested surfaces or "
+        "features are visible. If they are clearly shown, that inspection is done; do not keep "
+        "requiring a hidden fit, an attachment, or certainty about the next action. If the plan "
+        "describes assembly instead, require the actual resulting connection. Materials lists "
+        "and illustrative models are not additional completion requirements.",
         "When you clearly see an actual mistake, report mistake now; do not wait for the user "
         "to ask. Include a short, natural spoken fix: identify the visible issue and give one "
         "concrete action, normally under 30 words. Use calm language such as move that edge "
@@ -245,7 +266,7 @@ def parse_judgement(text: str) -> Dict[str, Any]:
             **({"view_hint": clean(data.get("view_hint"))} if clean(data.get("view_hint")) else {})}
 
 
-def encode_frame(frame: Any, max_side: int = 1024) -> Tuple[bytes, str]:
+def encode_frame(frame: Any, max_side: int = 1024, quality: int = 85) -> Tuple[bytes, str]:
     """(image bytes, mime type) for the model: a camera frame becomes a JPEG no larger than ``max_side``."""
     if isinstance(frame, (bytes, bytearray, memoryview)):
         data = bytes(frame)
@@ -254,7 +275,7 @@ def encode_frame(frame: Any, max_side: int = 1024) -> Tuple[bytes, str]:
 
     from jarvis_vision.preprocess import load_image, resize_long_edge
 
-    ok, buffer = cv2.imencode(".jpg", resize_long_edge(load_image(frame), max_side), [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, buffer = cv2.imencode(".jpg", resize_long_edge(load_image(frame), max_side), [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
         raise ValueError("could not encode the frame as a JPEG")
     return buffer.tobytes(), "image/jpeg"
@@ -292,9 +313,67 @@ class GeminiStepJudge:
         self.last_usage = dict(getattr(self.client, "last_usage", None) or {})
         return text
 
+    def judge_with_visual_context(self, frame, plan, step, previous=None, focus_box=None):
+        import base64
+        from jarvis_vision.visual_context import load_visual_context
+        from jarvis_vision.gemini import GeminiRecognizer, extract_text
+        from .camera_details import current_views,overview_observation
+        previous_observation=getattr(self,"last_placement_observation",None)
+        if not previous_observation or previous_observation[0]!=step:previous_observation=None
+        from .placement_evidence import connection_for
+        connection=connection_for(plan,step)
+        camera_views=current_views(frame,focus_box,previous_observation[1] if previous_observation else None,
+            include_details=bool(connection))
+        images = load_visual_context(plan.meta)
+        if previous is not None:
+            before, before_mime = encode_frame(previous)
+            images.append({"data": before, "mime": before_mime, "label": "EARLIER CAMERA VIEW: not current completion evidence"})
+        images.extend(camera_views)
+        prompt = judge_prompt(plan, step) + ("\nUse original workspace and target photos to check part identity "
+            "and intended geometry. The written generated plan is a HYPOTHESIS, not ground truth when "
+            "it contradicts the reference or actual part surfaces. A plate with studs is not a smooth "
+            "tile. If the plan requires a different part family or an unseen invented attachment "
+            "location, report unclear and explain the plan/reference disagreement. Do not demand "
+            "a replacement part that was never in the original inventory. Do not certify a hidden connection.")
+        from .placement_evidence import connection_for,observer_prompt,audit_placement
+        connection=connection_for(plan,step)
+        if not connection:return parse_judgement(self._ask_views(images,prompt))
+        # Both requests run off the live loop; the observer never sees the plan or target.
+        from concurrent.futures import ThreadPoolExecutor
+        neutral_views=[view for view in load_visual_context(plan.meta)
+            if "TARGET APPEARANCE" not in view["label"]]
+        neutral_views.extend(camera_views)
+        with ThreadPoolExecutor(max_workers=2,thread_name_prefix="jarvis-placement") as pool:
+            observing=pool.submit(self._ask_views,neutral_views,observer_prompt(connection[2]))
+            verdict=parse_judgement(self._ask_views(images,prompt))
+            if verdict["state"] not in ("done","mistake","in_progress"):return verdict
+            try:
+                from jarvis_vision.photo_guide import object_json
+                observation=overview_observation(object_json(observing.result()),camera_views)
+                self.last_placement_observation=(step,observation)
+            except Exception:
+                observation={"objects":[],"joint":{},"seen":""}
+        return audit_placement(verdict,observation,connection)
+
+    def _ask_views(self,images,prompt):
+        import base64
+        from jarvis_vision.gemini import GeminiRecognizer,extract_text
+        if isinstance(self.client,GeminiRecognizer):
+            parts=[{"text":prompt}]
+            for view in images:
+                parts.extend([{"text":view["label"]},{"inline_data":{"mime_type":view["mime"],
+                    "data":base64.b64encode(view["data"]).decode("ascii")}}])
+            return extract_text(self.client._post({"contents":[{"role":"user","parts":parts}],
+                "generationConfig":{"temperature":0.1,"responseMimeType":"application/json"}}))
+        labels="\n".join(f"Image {i+1}: {view['label']}" for i,view in enumerate(images))
+        pairs=[(view["data"],view["mime"]) for view in images]
+        if hasattr(self.client,"ask_about_images"):return self.client.ask_about_images(pairs,prompt+"\n"+labels)
+        if hasattr(self.client,"complete_with_images"):return self.client.complete_with_images(prompt+"\n"+labels,pairs)
+        return '{"state":"unclear","objects":[],"joint":{}}'
+
     def judge(self, frame: Any, plan: TaskInstructions, step: int, crop: Any = False) -> Dict[str, Any]:
         """``crop``: the frame is a crop of what changed, not the whole workspace (see ``judge_prompt``)."""
-        image, mime = encode_frame(frame)
+        image, mime = encode_frame(frame,max_side=1920,quality=94)
         return parse_judgement(self._ask(image, mime, judge_prompt(plan, step, crop)))
 
     def judge_against_reference(self, expected, frame, plan, step, previous=None):
@@ -570,7 +649,17 @@ class PlanPipeline:
                 "Do not copy an earlier verdict or use the target diagram as evidence.")
             plan=replace(plan,steps=[replace(s,reference=s.reference+recheck) if s.index==step else s
                                      for s in plan.steps])
-        if self.reference_image and self.reference_image[0] == step and hasattr(judge,"judge_against_reference"):
+        if plan.meta.get("visual_context") and hasattr(judge, "judge_with_visual_context"):
+            previous = self.collector.previous if self.collector is not None else None
+            import inspect
+            if "focus_box" in inspect.signature(judge.judge_with_visual_context).parameters:
+                focus=self._look_box
+                look=lambda:judge.judge_with_visual_context(frame,plan,step,previous=previous,focus_box=focus)
+            else:
+                look = lambda: judge.judge_with_visual_context(frame, plan, step, previous=previous)
+        elif (self.reference_image and self.reference_image[0] == step
+                and not plan.meta.get("reference_build", {}).get("illustrative")
+                and hasattr(judge,"judge_against_reference")):
             expected = self.reference_image[1].copy()
             previous = self.collector.previous.copy() if self.collector is not None and self.collector.previous is not None else None
             look = lambda: judge.judge_against_reference(expected,frame,plan,step,previous=previous)
@@ -661,11 +750,17 @@ class PlanPipeline:
         state, confidence = verdict.get("state"), float(verdict.get("confidence") or 0.0)
         status = {"done": Status.CORRECT, "mistake": Status.INCORRECT,
                   "in_progress": Status.IN_PROGRESS}.get(state, Status.UNCERTAIN)
-        reason = None
-        if status == Status.UNCERTAIN:
+        reason = verdict.get("evidence_reason")
+        if status == Status.UNCERTAIN and reason is None:
             reason = "cannot_tell_from_the_photo"
         elif status != Status.IN_PROGRESS and confidence < self.min_confidence:
             status, reason = Status.UNCERTAIN, "low_confidence_judgement"
+        from jarvis_vision.part_facts import identity_conflicts, step_sources
+        bound_step = self.plan.steps[self.step - 1]
+        identity_problem = identity_conflicts(" ".join(str(verdict.get(key) or "") for key in ("seen", "problem", "fix")), step_sources(bound_step))
+        if identity_problem:
+            status, reason = Status.UNCERTAIN, "part_identity_disagreement"
+            verdict = {**verdict, "view_hint":"I need to compare the piece surface with the original parts photo before suggesting a replacement."}
         result = StepJudgement(
             build_id=self.build.build_id, step=self.step, status=status, confidence=confidence,
             timestamp=timestamp, reason=reason, domain=PLAN_DOMAIN, seen=verdict.get("seen") or "",
@@ -674,6 +769,7 @@ class PlanPipeline:
             view_hint=(verdict.get("view_hint") or verdict.get("fix")) if status == Status.UNCERTAIN else None,
             verification_checks=verdict.get("checks") if isinstance(verdict.get("checks"),list) else [],
             step_action=verdict.get("step_action","next" if state=="done" else "stay"),
+            placement_observation=verdict.get("placement_observation") or {},
             direction_verified=verdict.get("direction_verified") is True,
             transition_speech=verdict.get("transition_speech"),
             source=str(getattr(self.judge, "name", "") or "") or None)
@@ -684,6 +780,19 @@ class PlanPipeline:
         return result
 
     def _publish(self, result: StepJudgement) -> Optional[StepJudgement]:
+        if (getattr(self,"disputed_step",None)==self.step and result.status==Status.INCORRECT
+                and not str(result.method).startswith("board check:")):
+            result.status,result.reason=Status.UNCERTAIN,"disputed_visual_fit"
+            result.fix=result.problem=result.correction=None
+            result.view_hint=None
+        from jarvis_vision.part_facts import step_needs_review
+        if result.method != "confirmed by the user" and step_needs_review(self.plan.steps[self.step - 1]):
+            result.status, result.reason = Status.UNCERTAIN, "plan_step_needs_review"
+            result.fix = result.problem = result.correction = None
+            result.view_hint = None
+            self.last_judgement = result
+            self.completion_count = 0
+            return None
         if (result.status==Status.CORRECT and result.method!="confirmed by the user"
                 and not str(result.method).startswith("board check:") and result.step_action!="next"):
             result.status,result.reason=Status.UNCERTAIN,"model_requested_stay"
@@ -698,7 +807,10 @@ class PlanPipeline:
                     and c.get("satisfied") is True and isinstance(c.get("evidence"),str)
                     and c["evidence"].strip() for c in checks)
                 directional=fold_direction(self.plan,result.step)
-                if not grounded or result.confidence < .92 or (directional and not result.direction_verified):
+                from .step_scope import setup_step
+                setup=setup_step(self.plan.steps[result.step-1])
+                required_confidence=.8 if setup else .92
+                if not grounded or result.confidence < required_confidence or (directional and not result.direction_verified):
                     self.completion_count = 0
                     self._completion_at = None
                     result.status, result.reason = Status.UNCERTAIN, "completion_not_visually_proven"
@@ -706,7 +818,7 @@ class PlanPipeline:
                     if self._completion_at is None or result.timestamp-self._completion_at >= 1.5:
                         self.completion_count += 1
                         self._completion_at = result.timestamp
-                    if self.completion_count < self.completion_confirmations or result.timestamp-self._step_entered_at < 5:
+                    if self.completion_count < (1 if setup else self.completion_confirmations) or result.timestamp-self._step_entered_at < (1.5 if setup else 5):
                         result.status, result.reason = Status.UNCERTAIN, "confirming_completion_in_another_view"
                 if result.status == Status.UNCERTAIN and self.collector is not None:
                     self.collector.invalidate()  # an unchanged view still needs its independent second check
@@ -750,7 +862,8 @@ class PlanPipeline:
         self.last_judgement = None
         if self.collector is not None:self.collector.invalidate()
 
-    def cancel_pending(self):
+    def cancel_pending(self, preserve_confirmation=False):
+        count, confirmed_at = self.completion_count, self._completion_at
         self._transition_step = None
         self._transition_started_at = None
         self.pending_completion = None
@@ -759,6 +872,8 @@ class PlanPipeline:
         self._completion_at = None
         self._last_status = None
         self.last_judgement = None
+        if preserve_confirmation:
+            self.completion_count, self._completion_at = count, confirmed_at
         if self.collector is not None:self.collector.invalidate()
         self.request_check()
 

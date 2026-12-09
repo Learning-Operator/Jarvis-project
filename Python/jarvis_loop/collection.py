@@ -22,6 +22,7 @@ class FrameCollector:
         self.reason = "waiting_for_camera"
         self.moving = False
         self.first_received = None
+        self.stale_results = 0
 
     def invalidate(self):
         self.reference = None
@@ -71,6 +72,21 @@ class FrameCollector:
         self.reason = "selected_best_recent_view" if bounded_wait else "selected_clear_frame"
         return selected
 
+    def selected_is_current(self, latest=None):
+        """A result for an earlier pose cannot certify a substantially changed workspace."""
+        if self.last_image is None:return False
+        if latest is None:
+            if not self.samples:return False
+            latest=self.samples[-1][2]
+        def lab(frame):
+            small=cv2.resize(frame,(240,180))
+            return cv2.cvtColor(cv2.GaussianBlur(small,(3,3),0),cv2.COLOR_BGR2LAB).astype(np.float32)
+        first,now=lab(self.last_image),lab(latest)
+        mask,_=change_mask(first,now,clean=False)
+        _,_,components,_=cv2.connectedComponentsWithStats(mask)
+        largest=max(components[1:,cv2.CC_STAT_AREA],default=0)
+        return largest < .006*mask.size
+
     def state(self):
         return {"received": self.received, "selected": self.selected, "duplicates_skipped": self.duplicates,
-                "buffered": len(self.samples), "reason": self.reason, "interval_s": self.interval}
+                "stale_results_discarded":self.stale_results, "buffered": len(self.samples), "reason": self.reason, "interval_s": self.interval}

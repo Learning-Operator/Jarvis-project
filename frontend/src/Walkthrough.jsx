@@ -1,3 +1,5 @@
+import { stepFitNote } from "./live.js";
+import GuideEditor from "./GuideEditor.jsx";
 import { useMemo, useState } from "react";
 import Viewer from "./Viewer.jsx";
 import { pretty } from "./paint.js";
@@ -9,8 +11,12 @@ import { planFromBuild } from "./live.js";
 const readableInstruction = (instruction) =>
   instruction.replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/gi, (identifier) => identifier.replaceAll("_", " "));
 
-export default function Walkthrough({ build, onBack, photoUrl, sightings = [] }) {
-  const livePlan = useMemo(() => planFromBuild(build), [build]);
+export default function Walkthrough({ build: initialBuild, onBack, photoUrl, sightings = [], onPrepareProject }) {
+  const [build, setBuild] = useState(() => ({...initialBuild, meta:{...initialBuild.meta, project_id:initialBuild.meta?.project_id || crypto.randomUUID()}}));
+  const [revision, setRevision] = useState(0);
+  const [revisedPlan, setRevisedPlan] = useState(null);
+  const basePlan = useMemo(() => planFromBuild(build), [build]);
+  const livePlan = revisedPlan || basePlan;
   const [i, setI] = useState(0);
   const [before, setBefore] = useState(false);
   const steps = build.steps;
@@ -40,6 +46,9 @@ export default function Walkthrough({ build, onBack, photoUrl, sightings = [] })
     <div className="vp-shell vp-assembly">
       <button type="button" className="vp-back" onClick={onBack}>‹ Back to options</button>
       <header className="vp-head"><h1>{build.name}</h1></header>
+      {build.meta?.guide_status === "partial" && <p className="vp-warn">Partial guide: {build.meta.unassigned_parts?.reduce((n,part) => n+part.count,0) || "Some"} scanned parts still have no established placement. This is not the complete target assembly.</p>}
+      <GuideEditor guide={build} onSave={(updated)=>{setRevisedPlan(null);setBuild(updated);setRevision((value)=>value+1);}} />
+      {onPrepareProject && <div className="vp-actions"><button type="button" className="vp-go" onClick={() => onPrepareProject(livePlan)}>Save guide to Live</button></div>}
       <div className={hasPreview ? "vp-work" : "vp-work vp-work-directions"}>
         {hasPreview && <div className="vp-stage vp-assembly-stage">
           <div className="vp-stage-tools">
@@ -78,6 +87,7 @@ export default function Walkthrough({ build, onBack, photoUrl, sightings = [] })
             </div>
             <div className="vp-step-copy" aria-live="polite">
               <p className="vp-instruction">{action}</p>
+              {stepFitNote(step) && <p className="vp-step-tip">Inferred connection · {stepFitNote(step)}</p>}
               {tip && <p className="vp-step-tip"><strong>Tip</strong> {tip}</p>}
             </div>
             {general && step.adds.length > 0 && (
@@ -122,7 +132,13 @@ export default function Walkthrough({ build, onBack, photoUrl, sightings = [] })
           </nav>
         </div>
       </div>
-      <LivePanel plan={livePlan} build={build} />
+      <LivePanel key={revision} plan={livePlan} build={build} onPlanRevision={(next) => {
+        setRevisedPlan(next);
+        setBuild((old) => ({...old,meta:{...old.meta,...next.meta},steps:old.steps.map((step,index) => ({
+          ...step,instruction:next.steps[index].instruction,expected_result:next.steps[index].expected_result,
+          spoken_instruction:next.steps[index].spoken_instruction,reference:next.steps[index].reference,
+        }))}));
+      }} />
     </div>
   );
 }

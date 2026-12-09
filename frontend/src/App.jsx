@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import VisionPanel from "./VisionPanel.jsx";
 import TaskPlanner from "./TaskPlanner.jsx";
 import LivePanel from "./LivePanel.jsx";
+import GuideEditor from "./GuideEditor.jsx";
 import "./workspace.css";
 
 const PROJECTS_KEY="jarvis.prepared-projects.v1";
@@ -36,6 +37,13 @@ export default function App() {
       ...items.filter((item) => item.id!==id)].slice(0,8));
     setView("live");
   },[]);
+  const reviseActivePlan=useCallback((next) => {
+    const id=next.meta?.project_id;
+    previousProject.current=next;
+    setPlan(next); // keep the live session mounted; this is not a new project
+    if (id) setProjects((items) => items.map((item) => item.id===id
+      ? {...item,title:next.title,updatedAt:new Date().toISOString(),plan:storedPlan(next)} : item));
+  },[]);
   useEffect(() => {
     try {localStorage.setItem(PROJECTS_KEY,JSON.stringify(projects));} catch { /* current project remains usable */ }
   },[projects]);
@@ -65,17 +73,18 @@ export default function App() {
             <h2>Prepared projects</h2>
             {projects.length ? <div className="project-cards">{projects.map((project) =>
               <button key={project.id} className="project-card" type="button" onClick={() => openProject(project)}>
-                <strong>{project.title}</strong><span>Open live workspace</span>
+                <strong>{project.title}</strong><span>{project.plan.meta?.review_pending ? "Needs connection review" : "Saved guide"} · {project.plan.steps.length} steps</span><span>Open live workspace</span>
               </button>)}</div> : <p>Create a project in the Project tab. Live keeps your prepared projects here.</p>}
             <button className="vp-ghost" type="button" onClick={() => setView("setup")}>Create a project</button>
           </section>}
           {plan && !plan.needs_clarification && <div hidden={view!=="live"}>
-            <LivePanel key={`${planRevision}|${plan.meta?.project_id || plan.title}`} plan={plan} visible={view==="live"} />
+            <LivePanel key={`${planRevision}|${plan.meta?.project_id || plan.title}`} plan={plan} onPlanRevision={reviseActivePlan} visible={view==="live"} />
           </div>}
+          {view === "instructions" && plan?.steps?.length > 0 && <section className="vp-shell"><GuideEditor guide={plan} onSave={receivePlan}/></section>}
           <footer hidden={view!=="setup"} className="vp-shell workspace-footer">{plannerStatus}</footer>
         </>}>
         {({planTask,planning,checkingPlanner,cancelPlan,savedExamples}) =>
-          <VisionPanel onContextChange={setPlanningContext} constraints={prompt} onPromptChange={setPrompt}
+          <VisionPanel onProjectReady={receivePlan} onContextChange={setPlanningContext} constraints={prompt} onPromptChange={setPrompt}
             onPlanTask={planTask} planning={planning} checkingPlanner={checkingPlanner}
             onCancelPlan={cancelPlan} savedExamples={savedExamples} />}
       </TaskPlanner>

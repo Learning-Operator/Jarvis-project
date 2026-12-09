@@ -55,7 +55,7 @@ export class Recorder {
       this.silent.gain.value = 0;
       this.node.connect(this.silent);
       this.silent.connect(this.ctx.destination);
-      const frameLen = Math.round(this.ctx.sampleRate * 0.02), vad = new Vad(), PRE = 10;
+      const frameLen = Math.round(this.ctx.sampleRate * 0.02), vad = new Vad(), PRE = 25;
       this.vad=vad;
       let carry = new Float32Array(0),lastMeter=0;
       this.node.port.onmessage = (ev) => {

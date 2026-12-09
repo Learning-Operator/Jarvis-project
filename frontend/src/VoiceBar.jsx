@@ -13,7 +13,7 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
     catch {return 55;}
   });
   const rejectionRef=useRef(rejection);rejectionRef.current=rejection;
-  const [gate,setGate]=useState({threshold:Math.pow(10,(-54+55*.30)/20),floor:.001,open:false});
+  const [gate,setGate]=useState({threshold:Math.pow(10,(-58+55*.30)/20),floor:.001,open:false});
   const [calibrating,setCalibrating]=useState(false);
   useEffect(() => {try {localStorage.setItem("jarvis.audio-rejection",String(rejection));} catch {}},[rejection]);
   const meter=(value) => Math.max(0,Math.min(100,(20*Math.log10(Math.max(.0001,value))+60)/45*100));
@@ -133,7 +133,7 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
     if (!recorder.current) {
       const mic = new Recorder({
         mode:handsFree ? "auto" : "manual", onLevel:setLevel,
-        getThreshold:() => Math.pow(10,(-54+rejectionRef.current*.30)/20),
+        getThreshold:() => Math.pow(10,(-58+rejectionRef.current*.30)/20),
         onGateChange:setGate,
         onCalibrated:() => {setCalibrating(false);setStatus("Room noise measured. Listening for your voice…");},
         isSpeaking:() => speaker.speaking, canStart:() => active.current,

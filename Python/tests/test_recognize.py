@@ -326,6 +326,23 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(missing, {("plate_4x8", "gray"): 1})
         self.assertIn("target-model", [t["id"] for t in body["trace"]])
 
+    def test_instruction_reference_is_not_a_missing_booklet_or_a_parts_vocabulary(self):
+        calls = []
+        def transport(url, headers, body):
+            calls.append(body)
+            return {"candidates": [{"content": {"parts": [{"text": REPLY}]}}]}
+        self.app.config["VISION_RECOGNIZER"] = GeminiRecognizer(api_key="k", transport=transport)
+        response = self.client.post("/api/vision/recognize", content_type="multipart/form-data", data={
+            "file": (io.BytesIO(b"pile"), "pile.jpg"), "target": (io.BytesIO(b"manual"), "page.png"),
+            "target_role": "reference", "domain": "lego"})
+        body = response.get_json()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(body["reference_present"])
+        self.assertIsNone(body["comparison"])
+        self.assertIsNone(body["target_items"])
+        self.assertEqual(len(calls), 1)
+        self.assertIn("reference-context", [step["id"] for step in body["trace"]])
+
     def test_builds_list(self):
         names = {b["id"]: b["parts"] for b in self.client.get("/api/vision/builds").get_json()}
         self.assertEqual(names["stacked_bricks"], 7)

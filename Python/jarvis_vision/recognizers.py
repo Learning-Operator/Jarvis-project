@@ -59,6 +59,11 @@ class ClientRecognizer:
     def complete(self, prompt: str, temperature: float = 0.8, **_ignored: Any) -> str:
         return self._call(self.client.complete, prompt, temperature)
 
+    def complete_with_images(self, prompt, images, temperature=0.3, *, system_instruction=None):
+        if system_instruction:
+            prompt = system_instruction + "\n\n" + prompt
+        return self._call(self.client.ask_about_images, images, prompt)
+
     def ask_about_image(self, image: bytes, mime: str, prompt: str) -> str:
         return self._call(self.client.ask_about_image, image, mime, prompt)
 

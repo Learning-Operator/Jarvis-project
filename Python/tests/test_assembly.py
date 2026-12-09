@@ -484,7 +484,7 @@ class LoopTests(unittest.TestCase):
         self.assertNotIn("Exact reference", judge_prompt(plan, 1))
 
     def test_judge_and_advisor_see_it(self):
-        self.assertIn("Exact reference for this step", judge_prompt(self.plan, 2))
+        self.assertIn("Proposed reference for this step", judge_prompt(self.plan, 2))
         self.assertIn("NEW Left side panel", judge_prompt(self.plan, 2))
         build = build_from_plan(self.plan)
         self.assertIn("Left side panel", build.steps[1].reference)

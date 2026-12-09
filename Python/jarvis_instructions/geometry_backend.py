@@ -27,7 +27,7 @@ class GeometryBackend:
         messages=[{"role":"system","content":prefix}]+messages
         if self.provider=="gemini":
             from jarvis_vision.gemini import GeminiError,extract_text
-            cfg={"temperature":0.2,"responseMimeType":"application/json","maxOutputTokens":5000}
+            cfg={"temperature":0.2,"responseMimeType":"application/json","maxOutputTokens":8000}
             if self.name.startswith("gemini-3") and "flash" in self.name:cfg["thinkingConfig"]={"thinkingLevel":"LOW"}
             elif self.name.startswith("gemini-2.5") and "flash" in self.name:cfg["thinkingConfig"]={"thinkingBudget":512}
             body={"contents":[{"role":"user","parts":[{"text":"\n\n".join(
@@ -40,7 +40,7 @@ class GeometryBackend:
         import requests
         base=os.environ.get("JARVIS_GEOMETRY_OPENAI_BASE_URL","https://api.openai.com/v1").rstrip("/")
         body={"model":self.name,"input":messages,"reasoning":{"effort":"none"},
-              "text":{"format":{"type":"json_object"}},"max_output_tokens":5000,"store":False}
+              "text":{"format":{"type":"json_object"}},"max_output_tokens":8000,"store":False}
         try:
             response=requests.post(base+"/responses",headers={"Authorization":"Bearer "+self.key},
                 json=body,timeout=(10,self.timeout))

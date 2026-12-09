@@ -121,8 +121,8 @@ def compile_program(plan, program):
         if not isinstance(stage,dict) or stage.get("step") != step.index:
             raise ValueError("spatial steps must be numbered 1..N")
         operations=stage.get("operations",[])
-        if not isinstance(operations,list) or not 1 <= len(operations) <= 20:
-            raise ValueError("each spatial step needs 1..20 operations")
+        if not isinstance(operations,list) or not 1 <= len(operations) <= 64:
+            raise ValueError("each spatial step needs 1..64 operations")
         changed=set(); actions=[]
         for op in operations:
             if not isinstance(op,dict):raise ValueError("every spatial operation must be an object")
@@ -233,9 +233,33 @@ def compile_program(plan, program):
             verts=[vector(v) for face in obj["polygons"] for v in face]
             lo=[min(v[k] for v in verts) for k in range(3)];hi=[max(v[k] for v in verts) for k in range(3)]
             definition=obj["definition"]
+            details = definition.get("visual_details") or []
+            if not isinstance(details, list) or len(details) > 8:
+                raise ValueError("Use at most 8 visual details per assembly module")
+            rendered_details = []
+            for detail in details:
+                if not isinstance(detail, dict) or detail.get("shape") not in ("box", "cylinder", "sphere"):
+                    raise ValueError("Visual details must be box, cylinder, or sphere")
+                detail_polygons = mesh(detail)  # same bounded geometry validation as the main body
+                local = Pose.from_dict({"position": detail.get("position_mm", [0,0,0]),
+                                        "rotation": detail.get("rotation", [1,0,0,0])})
+                vector(local.p)
+                for component in local.q: number(component)
+                world_pose = obj["pose"] * local
+                points = [world_pose.apply(point) for polygon in detail_polygons for point in polygon]
+                bounds = [[min(point[k] for point in points) for k in range(3)],
+                          [max(point[k] for point in points) for k in range(3)]]
+                rendered_details.append({"shape": detail["shape"], "size_mm": list(vector(detail["size_mm"])),
+                    "pose": world_pose.to_dict(), "bounds_mm": bounds,
+                    "color": detail.get("color", definition.get("color", "#999999")),
+                    "surface": detail.get("surface", "plastic")})
             parts.append({"id":ident,"label":definition.get("label",ident),"shape":"mesh",
                 "polygons_mm":[[[round(c,5) for c in v] for v in face] for face in obj["polygons"]],
-                "color":definition.get("color","#e5e5e2"),"changed":ident in changed,"bounds_mm":[lo,hi]})
+                "color":definition.get("color","#e5e5e2"),"changed":ident in changed,"bounds_mm":[lo,hi],
+                "render_primitive": {"shape": definition["shape"], "size_mm": definition.get("size_mm"),
+                    "pose": obj["pose"].to_dict(), "surface": definition.get("surface", "plastic")}
+                    if definition["shape"] != "mesh" else None,
+                "visual_details": rendered_details})
             facts.append({"id":ident,"label":definition.get("label",ident),"bounds_mm":[lo,hi],
                 "pose":obj["pose"].to_dict(),"parent":obj["parent"],
                 "dimensions_source":definition.get("dimensions_source","assumed"),
@@ -373,7 +397,8 @@ def reference_for_step(plan,backend,step_index,previous_reference=None):
         "coordinate frame and completed geometry when supplied; start from its END pose. Generate "
         "new parts only when this step introduces them. Return JSON {before_objects:[{id,label,shape:box|cylinder|sphere|mesh,"
         "size_mm:[x,y,z],vertices_mm:[[x,y,z]],faces:[[vertex indices]],position_mm:[x,y,z],"
-        "rotation:[w,x,y,z],color:hex,dimensions_source:assumed}],motions:[{kind:move|rotate|hinge,"
+        "rotation:[w,x,y,z],color:hex,surface:plastic|rubber|metal|glass|paper,dimensions_source:assumed,"
+        "visual_details:[{shape:box|cylinder|sphere,size_mm:[x,y,z],position_mm:[x,y,z],rotation:[w,x,y,z],color:hex,surface:plastic|rubber|metal|glass}]}],motions:[{kind:move|rotate|hinge,"
         "id:string,delta_mm:[x,y,z],pivot_mm:[x,y,z],axis:[x,y,z],angle_deg:number}],assumptions:[string]}. "
         "Use mm, z up, x right, y away; all motion pivots and axes are WORLD coordinates. For move "
         "use delta_mm; for rotate/hinge use pivot_mm,axis,angle_deg (right-hand rule). Code computes "
@@ -391,15 +416,28 @@ def reference_for_step(plan,backend,step_index,previous_reference=None):
         "location, and translate/rotate it into position. Show just this action, not unrelated spinning. "
         "Do not guess real fits, actuator limits or measured dimensions. Use labelled illustrative "
         "proportions where dimensions are absent, including ordinary paper. This is a schematic, "
-        "not physics. Do not ask for more detail just to draw it. Maximum 10 objects, 70 mesh "
-        "vertices total and 8 motions. Mesh faces must be planar convex polygons; omit solid "
+        "not physics. Do not ask for more detail just to draw it. Maximum 24 objects, 240 mesh "
+        "vertices total and 16 motions. Mesh faces must be planar convex polygons; omit solid "
         "size_mm for meshes, omit vertices/faces for solids. Only inspection/setup steps may have "
         "no motions. Do not model a desk, room, background or platform unless the task manipulates "
         "it. Focus the animation on the workpiece and moving parts. Honor supplied reference "
-        "constraints, pin labels and connectivity. Keep geometry minimal and the action unambiguous.")
+        "constraints, pin labels and connectivity. Keep geometry minimal and the action unambiguous. "
+        "Use recognizable silhouettes and distinguishing features for actual modules: wheels as "
+        "cylinders, rails as separate narrow shapes, tapered bodies as simple meshes. Never show "
+        "a whole car as one plain cuboid. Keep actual material colors, using visible charcoal for "
+        "black pieces. Depict the moving component clearly separated from its mating surface "
+        "at the start, then bring it into the instructed position. Keep all stationary components fixed. "
+        "Build recognizable composite modules, not decorative disconnected solids. For a module's "
+        "visible wheels, hubs, rails, studs, fasteners, cockpit or housing, add up to 8 visual_details "
+        "in that module's LOCAL coordinate system; each detail moves with its parent automatically. "
+        "These are visual features only, never invented functional connection evidence. Use only "
+        "features supported by the task or supplied descriptions. Do not invent decorative studs "
+        "for non-LEGO tasks. Choose plastic, rubber, metal, glass or paper surfaces as appropriate. "
+        "Preserve the visual_details of existing modules across steps.")
     context={"task":plan.title,"goal":plan.goal,"materials":[m.name for m in plan.materials],
              "previous_actions":[s.instruction for s in plan.steps if s.index<step_index],
              "instruction":selected.instruction,"expected_result":selected.expected_result,
+             "parts_used_this_step":selected.materials_used,
              "reference_constraints":selected.reference[:6000],"assumptions":plan.assumptions}
     if previous_reference:
         context["previous_step_end_geometry"]=previous_reference.get("geometry_states",[])[-1:]
@@ -409,16 +447,31 @@ def reference_for_step(plan,backend,step_index,previous_reference=None):
         raw=backend.complete(messages,{"type":"object","required":["before_objects","motions"]})
         try:
             data=extract_json(raw);definitions=data.get("before_objects");motions=data.get("motions")
-            if not isinstance(definitions,list) or not 1<=len(definitions)<=10:
-                raise ValueError("Return 1..10 before_objects")
-            if not isinstance(motions,list) or len(motions)>8:raise ValueError("Return at most 8 motions")
+            if not isinstance(definitions,list) or not 1<=len(definitions)<=24:
+                raise ValueError("Return 1..24 before_objects")
+            if not isinstance(motions,list) or len(motions)>16:raise ValueError("Return at most 16 motions")
             import re
             instruction=selected.instruction.lower()
-            if re.search(r"\b(fold|unfold|move|rotate|insert|attach|connect|place|slide|turn|align)\b",instruction) and not motions:
+            if re.search(r"\b(fold|unfold|move|rotate|insert|attach|connect|place|slide|turn|align|seat|press|fit|mount|snap|join|install)\b",instruction) and not motions:
                 raise ValueError("This step requires visible task motion; return motions, not a static model")
             if re.search(r"\bfold\b",instruction) and re.search(r"\bunfold\b",instruction):
                 if sum(m.get("kind") in ("hinge","rotate") for m in motions)<2:
                     raise ValueError("Animate BOTH folding and unfolding, in order, to match the written step")
+            # Keep existing module appearance stable instead of asking the model to redraw its trim.
+            prior_states = previous_reference.get("geometry_states", []) if previous_reference else []
+            prior_parts = {part["id"]: part for part in prior_states[-1].get("parts", [])} if prior_states else {}
+            for obj in definitions:
+                old = prior_parts.get(obj.get("id"))
+                if old and old.get("visual_details"):
+                    parent = Pose.from_dict({"position": obj.get("position_mm", [0,0,0]),
+                                             "rotation": obj.get("rotation", [1,0,0,0])})
+                    inherited = []
+                    for detail in old["visual_details"]:
+                        local = parent.inverse() * Pose.from_dict(detail["pose"])
+                        inherited.append({"shape": detail["shape"], "size_mm": detail["size_mm"],
+                            "position_mm": list(local.p), "rotation": list(local.q),
+                            "color": detail.get("color", "#999999"), "surface": detail.get("surface", "plastic")})
+                    obj["visual_details"] = inherited
             adds=[{"op":"add","id":obj["id"],"position_mm":obj.get("position_mm",[0,0,0]),
                    "rotation":obj.get("rotation",[1,0,0,0])} for obj in definitions]
             small=replace(plan,steps=[replace(selected,index=1)],meta={})
@@ -430,6 +483,17 @@ def reference_for_step(plan,backend,step_index,previous_reference=None):
                 return state
             before=compile_scene(adds)
             known={part["id"]:part for part in before["parts"]}
+            # A later rigid assembly demonstration must start from the prior actual end pose.
+            # Paper panel splitting legitimately changes IDs and bounds, so it uses its fold checks.
+            if previous_reference and not re.search(r"\b(fold|unfold|crease|bend)\b", selected.instruction, re.I):
+                previous_states = previous_reference.get("geometry_states") or []
+                for old in previous_states[-1].get("parts", []) if previous_states else []:
+                    current = known.get(old["id"])
+                    if current is None:
+                        raise ValueError(f"Continuity: prior part {old['id']} disappeared; preserve its ID and geometry")
+                    if any(abs(float(a)-float(b)) > .5 for old_bound, new_bound in
+                           zip(old["bounds_mm"], current["bounds_mm"]) for a,b in zip(old_bound,new_bound)):
+                        raise ValueError(f"Continuity: {old['id']} changed size or pose before this step's motion")
             operations=[];clean=[]
             for motion in motions:
                 ident=motion.get("id");kind=motion.get("kind")

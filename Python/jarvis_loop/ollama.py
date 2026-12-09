@@ -164,4 +164,9 @@ class OllamaClient:
                            "images": [base64.b64encode(image).decode("ascii")]}, 0.0)
 
 
+    def ask_about_images(self, images, prompt):
+        return self._chat({"role": "user", "content": prompt,
+                           "images": [base64.b64encode(image).decode("ascii") for image, _ in images]}, 0.0)
+
+
 __all__ = ["OllamaStepJudge", "OllamaClient", "OllamaError", "JUDGE_SCHEMA", "DEFAULT_MODEL"]

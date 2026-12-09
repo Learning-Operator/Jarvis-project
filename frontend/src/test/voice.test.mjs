@@ -65,6 +65,6 @@ test("vad: background below threshold cannot interrupt, closer voice opens the g
   assert.equal(started,true);
   for(let i=0;i<20;i++) assert.equal(vad.push(0.012),null);
   let ended=false;
-  for(let i=0;i<30;i++) if(vad.push(0)==="end") ended=true;
+  for(let i=0;i<40;i++) if(vad.push(0)==="end") ended=true;
   assert.equal(ended,true);
 });

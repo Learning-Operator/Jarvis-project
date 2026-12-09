@@ -144,7 +144,7 @@ def _size(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
 
 
-def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str, hint=None):
+def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str, hint=None, additional=None):
     """Recognize one upload, appending the real steps taken to ``trace``."""
     kind = "video" if ext in VIDEO_EXT else "photo"
     before = dict(getattr(recognizer, "stats", {}) or {})
@@ -154,7 +154,25 @@ def _run(data: bytes, ext: str, recognizer, vocabulary, trace: list, label: str,
     try:
         with os.fdopen(fd, "wb") as tmp:
             tmp.write(data)
-        recs, sources = recognize_files([tmp_path], recognizer, frames=6, vocabulary=vocabulary, hint=hint)
+        if additional:
+            if ext in VIDEO_EXT:raise ValueError("Use still photos when selecting multiple parts views")
+            from .gemini import build_prompt
+            from .perception import parse_recognition
+            from .photo_evidence import normalized_parts_views
+            views=normalized_parts_views([(data,ext),*additional])
+            complete=getattr(recognizer,"complete_with_images",None)
+            if not callable(complete):raise ValueError("This vision provider cannot scan multiple photos together")
+            prompt=build_prompt(vocabulary,hint) + (
+                "\nThese photos show ONE collection of physical parts from multiple views. "
+                "Return ONE consolidated inventory. Count the same physical part only once across views; "
+                "do not sum repeated sightings. Include distinct parts visible only in later photos. "
+                "Bounding boxes must refer only to the FIRST overview image. Set box to null for a "
+                "part visible only in another view. Different angles may reveal hidden surfaces; "
+                "do not confuse another angle with a second copy of the same assembled section.")
+            recs=[parse_recognition(complete(prompt,images=views,temperature=.1))]
+            sources=[tmp_path]
+        else:
+            recs, sources = recognize_files([tmp_path], recognizer, frames=6, vocabulary=vocabulary, hint=hint)
     finally:
         os.unlink(tmp_path)
     ms = int((time.perf_counter() - t0) * 1000)
@@ -186,6 +204,9 @@ def recognize():
         data, ext = _read_upload(upload, "photo")
         target_up = request.files.get("target")
         target = _read_upload(target_up, "target") if target_up is not None and target_up.filename else None
+        uploads=request.files.getlist("parts")
+        if len(uploads)>11:raise ValueError("Choose up to 12 parts photos per scan")
+        additional=[_read_upload(view,"parts") for view in uploads if view.filename]
     except OverflowError as exc:
         return _error(str(exc), 413)
     except ValueError as exc:
@@ -213,7 +234,10 @@ def recognize():
         need = None
         target_items = None
         vocabulary = vocabulary_of(build) if build else None
-        if target is not None:
+        if target is not None and request.form.get("target_role") == "reference":
+            trace.append({"id": "reference-context", "title": "Kept the reference for assembly planning",
+                          "detail": "Instruction pages and finished-build photos provide guidance, not a complete bill of materials. The page or booklet is not a required part.", "ms": None})
+        elif target is not None:
             t_recs, _ = _run(target[0], target[1], recognizer, None, trace, "target", adapter.hint)
             target_items, _ = to_inventory(t_recs)
             need = target_items
@@ -221,7 +245,7 @@ def recognize():
             trace.append({"id": "target-list", "title": "Listed the parts in the finished build",
                           "detail": f"{sum(i.count for i in target_items)} parts visible; anything hidden inside can't be seen",
                           "ms": None})
-        recs, model = _run(data, ext, recognizer, vocabulary, trace, "pile", adapter.hint)
+        recs, model = _run(data, ext, recognizer, vocabulary, trace, "pile", adapter.hint, additional=additional)
     except GeminiError as exc:
         return _error(exc.friendly(), 502)
     except (VideoError, ValueError, OSError) as exc:
@@ -256,6 +280,7 @@ def recognize():
                     "hand_present": any(r.hand_present for r in recs),
                     "notes": notes, "comparison": comparison, "need_source": need_source,
                     "model": model, "domain": adapter.domain, "trace": trace, "sightings": sightings,
+                    "reference_present": target is not None,
                     "target_items": [i.to_dict() for i in target_items] if target_items is not None else None})
 
 
@@ -279,7 +304,43 @@ def _saved_builds():
 
 @vision_bp.post("/options")
 def options():
-    payload = request.get_json(silent=True)
+    images = []
+    if request.mimetype == "multipart/form-data":
+        import cv2
+        import numpy as np
+        try:
+            payload = json.loads(request.form.get("payload", "{}"))
+            extra_parts=request.files.getlist("parts")
+            if len(extra_parts)>11:raise ValueError("Choose up to 12 parts photos per scan")
+            uploads=[("source",request.files.get("source")),("reference",request.files.get("reference"))]
+            if request.files.get("reference"):uploads += [("parts",upload) for upload in extra_parts]
+            for field,upload in uploads:
+                if not upload or not upload.filename:
+                    continue
+                if field == "reference" and not images:
+                    return _error("A parts photo is required before a reference photo.", 400)
+                data, ext = _read_upload(upload, field)
+                if ext in VIDEO_EXT:
+                    return _error("Use a still photo for photo-guided assembly planning.", 400)
+                # OpenCV applies EXIF orientation when decoding color images.
+                image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise ValueError("the uploaded file is not a decodable image")
+                height, width = image.shape[:2]
+                scale = min(1.0, 1800 / max(height, width))
+                if scale < 1:
+                    image = cv2.resize(image, (max(1, round(width * scale)), max(1, round(height * scale))),
+                                       interpolation=cv2.INTER_AREA)
+                ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 90])
+                if not ok:
+                    raise ValueError("the uploaded photo could not be encoded")
+                images.append((encoded.tobytes(), "image/jpeg"))
+        except OverflowError as exc:
+            return _error(str(exc), 413)
+        except (ValueError, OSError, cv2.error) as exc:
+            return _error(f"Invalid planning photo or payload: {exc}", 400)
+    else:
+        payload = request.get_json(silent=True)
     if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
         return _error("JSON body with an 'items' list is required", 400)
     try:
@@ -312,8 +373,13 @@ def options():
             if not recognizer.api_key:
                 return _error(missing_key_message(), 503)
         try:
-            result = propose_designs(have, recognizer, n=n, adapter=adapter, constraints=constraints.strip())
+            result = propose_designs(have, recognizer, n=n, adapter=adapter, constraints=constraints.strip(), images=images)
             generated, notes = result.options, result.notes
+            if generated and images:
+                from .visual_context import save_visual_context
+                visual_context = save_visual_context(images)
+                for option in generated:
+                    option["build"].setdefault("meta", {})["visual_context"] = visual_context
         except GeminiError as exc:
             notes.append(f"Could not ask the model for designs. {exc.friendly()}")
         except ValueError as exc:

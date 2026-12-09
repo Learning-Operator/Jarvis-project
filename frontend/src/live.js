@@ -48,6 +48,15 @@ export function sendFrame(id, blob, lookNow = false, interval = null) {
   return call(sessionUrl(id, "frame"), { method: "POST", body: form });
 }
 
+export function beginGuidance(id) {
+  return call(sessionUrl(id, "start"), { method: "POST" });
+}
+
+export function previousStep(id, fromStep) {
+  return call(sessionUrl(id,"navigate"), {method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({step_action:"back",from_step:fromStep})});
+}
+
 export function sendText(id, text) {
   return call(sessionUrl(id, "say"), {
     method: "POST",
@@ -161,19 +170,34 @@ export function calibrateBoard(id, board) {
   });
 }
 
+
+export function stepFitNote(step) {
+  try {
+    const data = JSON.parse((step?.reference || "").split("\n")[0]);
+    return data.connection_basis === "inferred" ? data.fit_check || "Check the inferred connection for fit." : "";
+  } catch { return ""; }
+}
+
 export function planFromBuild(build) {
   let present = [];
+  const inventory = new Map();
+  for (const step of build.steps) for (const part of step.adds || []) {
+    const name = partName(part);
+    inventory.set(name, (inventory.get(name) || 0) + (part.attributes?.count || 1));
+  }
   return {
-    title: build.name, goal: `Complete ${build.name}.`, needs_clarification: false,
-    clarifying_questions: [], materials: [], safety_notes: [], assumptions: [],
-    meta: { source: "build_walkthrough", build_id: build.build_id, reference_build: build },
+    title: build.name, goal: build.meta?.incomplete_target || ["partial","needs_review"].includes(build.meta?.guide_status)
+      ? `Work through the supported portion of ${build.name}. Unassigned parts remain; this is not the complete target.`
+      : `Complete ${build.name}.`, needs_clarification: false,
+    clarifying_questions: [], materials: [...inventory].map(([name, quantity]) => ({name, quantity: String(quantity), kind: "material"})), safety_notes: [], assumptions: [],
+    meta: { ...(build.meta || {}), source: "build_walkthrough", build_id: build.build_id, reference_build: build },
     steps: build.steps.map((step, index) => {
       present = [...present, ...(step.adds || [])];
       const placements = (step.adds || []).map((part) => `${partName(part)}: ${placeText(part, build.domain)}`);
-      return { index: index + 1, title: `Step ${index + 1}`, instruction: step.instruction,
-        expected_result: placements.join(". ") || step.instruction,
+      return { index: index + 1, title: step.title || `Step ${index + 1}`, instruction: step.instruction,
+        expected_result: step.expected_result || (build.domain === "anything" ? step.instruction : placements.join(". ") || step.instruction),
         common_mistakes: [], materials_used: (step.adds || []).map(partName),
-        reference: `Build domain: ${build.domain}. Parts expected after this step:\n${JSON.stringify(present)}` };
+        reference: `${step.reference || ""}\nBuild domain: ${build.domain}. Action type: ${step.action_type || "task"}. Parts listed below are identity context, not the completion condition.\n${JSON.stringify(present)}` };
     }),
   };
 }
@@ -184,11 +208,12 @@ export function interruptConversation(id, turn, release = false) {
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ turn, release }) }).catch(() => {});
 }
 
-export async function sendAudioStream(id, blob, signal, turn, onPacket, assistantSpeech = "") {
+export async function sendAudioStream(id, blob, signal, turn, onPacket, assistantSpeech = "", frame = null) {
   const form = new FormData();
   form.append("audio", blob, "speech.wav");
   form.append("turn", String(turn));
   form.append("assistant_speech",assistantSpeech.slice(0,1600));
+  if (frame) form.append("frame", frame, "current-view.jpg");
   const response = await fetch(`${sessionUrl(id, "audio")}?stream=1`, { method: "POST", body: form, signal });
   if (!response.ok) {
     if (response.status === 409) throw new DOMException("Speech superseded","AbortError");

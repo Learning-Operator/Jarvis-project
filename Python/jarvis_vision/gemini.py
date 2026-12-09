@@ -201,6 +201,17 @@ class GeminiRecognizer:
             body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         return extract_text(self._post(body))
 
+    def complete_with_images(self, prompt, images, temperature=0.3, *, system_instruction=None):
+        parts = [{"text": prompt}]
+        for image, mime in images:
+            parts.append({"inline_data": {"mime_type": mime,
+                         "data": base64.b64encode(image).decode("ascii")}})
+        body = {"contents": [{"role": "user", "parts": parts}],
+                "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        if system_instruction:
+            body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        return extract_text(self._post(body))
+
     def ask_about_image(self, image: bytes, mime: str, prompt: str) -> str:
         """A free-form question about one photo; JSON text back (used by the step check)."""
         return extract_text(self._post(build_request(image, mime, prompt)))

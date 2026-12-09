@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { paintOf } from "./paint.js";
 
 // Arbitrary objects as simple solids. Units are centimetres; scene axes are x right, y up, z toward you,
@@ -62,9 +63,42 @@ function clearGroup(group) {
   }
 }
 
+function detailedPrimitive(part, color, current) {
+  const [x,y,z] = part.size_mm.map((value) => value / 10);
+  let geometry;
+  if (part.shape === "box") geometry = new RoundedBoxGeometry(x,y,z,3,Math.min(x,y,z)*.055);
+  else if (part.shape === "cylinder") {
+    geometry = new THREE.CylinderGeometry(1,1,1,48);
+    geometry.scale(x/2,z,y/2); geometry.rotateX(Math.PI/2);
+  } else { geometry = new THREE.SphereGeometry(1,40,24); geometry.scale(x/2,y/2,z/2); }
+  const surface = part.surface || "plastic";
+  const tint = new THREE.Color(paintOf(color) || color || "#adb0b6");
+  if (Math.max(tint.r,tint.g,tint.b) < .025) tint.set("#303139");
+  const material = new THREE.MeshPhysicalMaterial({ color:tint,
+    roughness:surface === "rubber" ? .88 : surface === "metal" ? .3 : .32,
+    metalness:surface === "metal" ? .65 : 0,
+    clearcoat:surface === "plastic" ? .28 : 0, clearcoatRoughness:.25,
+    transparent:surface === "glass", opacity:surface === "glass" ? .42 : 1,
+  });
+  const mesh = new THREE.Mesh(geometry,material);
+  const [px,py,pz] = part.pose.position;
+  mesh.position.set(px/10,pz/10,-py/10);
+  const [w,qx,qy,qz] = part.pose.rotation;
+  mesh.quaternion.setFromAxisAngle(new THREE.Vector3(1,0,0),-Math.PI/2)
+    .multiply(new THREE.Quaternion(qx,qy,qz,w));
+  if (current) material.emissive.set("#667080");
+  material.emissiveIntensity = current ? .06 : 0;
+  return mesh;
+}
+
 function buildMesh(p, current) {
   const g = new THREE.Group();
   let geo;
+  for (const detail of p.visual_details || []) g.add(detailedPrimitive(detail, detail.color, false));
+  if (p.render_primitive) {
+    g.add(detailedPrimitive(p.render_primitive,p.color,current));
+    return g;
+  }
   if (p.polygons_mm) {
     const positions = [];
     for (const polygon of p.polygons_mm) {
@@ -140,6 +174,11 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     const fill = new THREE.DirectionalLight("#e5e9f2", 0.65);
     fill.position.set(-12, 8, -10);
     scene.add(fill);
+    const rim = new THREE.DirectionalLight("#c7d7ef", 1.8);
+    rim.position.set(-8,12,-18); scene.add(rim);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
     renderer.setClearColor(0x0b0b0d, 1);
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -200,9 +239,11 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     if (build.geometry_states) {
       // Include the complete motion envelope so later robot poses/folds stay in frame.
       for (const state of [...build.geometry_states,...(build.geometry_before_states || [])]) for (const part of state.parts) {
-        const [lo,hi] = part.bounds_mm;
-        box.expandByPoint(new THREE.Vector3(lo[0]/10,lo[2]/10,-lo[1]/10));
-        box.expandByPoint(new THREE.Vector3(hi[0]/10,hi[2]/10,-hi[1]/10));
+        for (const visible of [part, ...(part.visual_details || [])]) {
+          const [lo,hi] = visible.bounds_mm;
+          box.expandByPoint(new THREE.Vector3(lo[0]/10,lo[2]/10,-lo[1]/10));
+          box.expandByPoint(new THREE.Vector3(hi[0]/10,hi[2]/10,-hi[1]/10));
+        }
       }
     }
     for (const arrow of build.motion_arrows || []) for (const point of [arrow.from_mm,arrow.to_mm,arrow.via_mm].filter(Boolean)) {
@@ -242,6 +283,15 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     });
     const world=([x,y,z]) => new THREE.Vector3(x/10,z/10,-y/10);
     const motions=build.animation?.motions || [];
+    for (const motion of motions) {
+      if (motion.kind !== "move") continue;
+      const part = parts.find((item) => item.id === motion.id);
+      if (!part) continue;
+      const start = new THREE.Vector3(part.x + part.dx/2, part.z + part.dz/2, -part.y - part.dy/2);
+      const delta = world(motion.delta_mm), length = delta.length();
+      if (length > .05) t.floor.add(new THREE.ArrowHelper(delta.normalize(), start, length, 0xd7dce5,
+        Math.min(.55, length*.18), Math.min(.25, length*.08)));
+    }
     const ease=(x) => x*x*(3-2*x);
     const apply=(progress,opacity=1) => {
       const matrices=new Map();
@@ -274,7 +324,7 @@ export default function SolidViewer({ build, step, highlight = true, interactive
     };
     // A verification reference is the exact end pose, never an intermediate animation frame.
     apply(1);
-    if (step!=null && referenceCallback.current) {
+    if (!build.illustrative && step!=null && referenceCallback.current) {
       t.renderer.render(t.scene,t.camera);
       referenceCallback.current({step,image:t.renderer.domElement.toDataURL("image/jpeg",0.8)});
     }

@@ -145,7 +145,12 @@ class Adapter:
 LEGO = Adapter(
     domain="lego", title="LEGO builds",
     hint=("The parts are LEGO elements. For bricks, plates, tiles and similar studded parts put the stud "
-          "dimensions IN the kind, smaller number first: brick_2x4, plate_1x8, tile_2x2."),
+          "dimensions IN the kind, smaller number first: brick_2x4, plate_1x8, tile_2x2. "
+          "Count intact assembled modules as modules, not guessed hidden individual bricks. "
+          "Describe distinguishing visible landmarks in attributes.description. Count studs only "
+          "when clearly visible; otherwise use a descriptive unknown-size kind. Exclude tables, "
+          "instruction booklets, printed model illustrations, packaging and other background objects; "
+          "they are not LEGO inventory."),
     rules=LEGO_RULES, fmt=LEGO_FORMAT, viewer="bricks",
     usable=_lego_usable, entity_from_design=_lego_entity, check=check_design, need=need_from_build)
 

@@ -10,8 +10,12 @@ function Card({ option, onChoose }) {
       <div className="vp-option-body">
         <h3>{option.name}</h3>
         {option.description && <p>{option.description}</p>}
+        {option.scope === "reviewable_draft" && <p className="vp-warn">Guide ready to edit. Only the flagged joins need review; the rest of the plan remains available.</p>}
+        {option.scope === "original_partial" && <p className="vp-warn">Partial guide: some parts still have no established connection. This is not a complete assembly plan.</p>}
+        {option.scope === "original_guide" && <p className="lede">Original guide from your parts and reference image · no manual lookup.</p>}
+        {option.scope === "shown_reference_step" && <p className="lede">Follows the action shown in your reference; this is not the complete build manual.</p>}
         <p className={`vp-fit ${fits ? "yes" : "no"}`}>
-          {fits ? "All listed parts available" : `Missing ${option.missing} part${option.missing === 1 ? "" : "s"}`}
+          {fits ? (option.photo_guided ? "Listed inventory checked · connections need visual confirmation" : "All listed parts available") : `Missing ${option.missing} part${option.missing === 1 ? "" : "s"}`}
           <span> · {option.parts} parts · {option.build.steps.length} steps</span>
         </p>
         {option.warnings?.length > 0 && <p className="vp-warn">{option.warnings[0]}</p>}
@@ -21,7 +25,7 @@ function Card({ option, onChoose }) {
             <Viewer build={option.build} label={`Parts for ${option.name}`} />
           </details>
         )}
-        <button type="button" className="vp-pick" onClick={() => onChoose(option.build)}>Build this</button>
+        <button type="button" className="vp-pick" onClick={() => onChoose(option.build)}>{option.scope === "reviewable_draft" ? "Review and edit guide" : "Build this"}</button>
       </div>
     </li>
   );
@@ -42,6 +46,10 @@ function Fixer({ rows, setRows, solids, sizing, onSize }) {
           <li key={i}>
             <input aria-label="Part name" value={r.kind.replace(/_/g, " ")}
                    onChange={(e) => set(i, { kind: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+/, "") })} />
+            <input className="vp-part-color" aria-label="Part color" placeholder="Color" value={r.attributes?.color || ""}
+                   onChange={(e) => setAttr(i, { color: e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "_") })} />
+            <input aria-label="Part role or landmark" placeholder="Role, e.g. front end" value={r.attributes?.user_role || ""}
+                   onChange={(e) => setAttr(i, {user_role:e.target.value})} />
             <button type="button" aria-label="One fewer" onClick={() => set(i, { count: Math.max(1, r.count - 1) })}>−</button>
             <span>{r.count}</span>
             <button type="button" aria-label="One more" onClick={() => set(i, { count: r.count + 1 })}>+</button>
@@ -67,7 +75,7 @@ function Fixer({ rows, setRows, solids, sizing, onSize }) {
   );
 }
 
-export default function Options({ items, domain = "lego", constraints = "", onChoose }) {
+export default function Options({ items, domain = "lego", constraints = "", sourcePhoto, partsPhotos = [], referencePhoto, onChoose }) {
   const [state, setState] = useState({ loading: "", error: "", data: null });
   const [rows, setRows] = useState(items);
   const solids = domain === "objects3d";
@@ -99,15 +107,26 @@ export default function Options({ items, domain = "lego", constraints = "", onCh
   }, [items]);                                    // eslint-disable-line react-hooks/exhaustive-deps
   const usable = rows.filter((r) => r.kind.trim());
   const ready = usable.length > 0 && (!solids || usable.every(sized));
-  const designInputs = JSON.stringify({ items: usable, domain, constraints });
+  const designInputs = JSON.stringify({ items: usable, domain, constraints, partsViews:partsPhotos.map((f)=>[f.name,f.size,f.lastModified]),
+    source: sourcePhoto && [sourcePhoto.name, sourcePhoto.size, sourcePhoto.lastModified],
+    reference: referencePhoto && [referencePhoto.name, referencePhoto.size, referencePhoto.lastModified] });
 
   async function load(generate) {
     setState((s) => ({ ...s, loading: generate ? "design" : "library", error: "" }));
     try {
-      const response = await fetch("/api/vision/options", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items: usable, generate, n: 4, domain, ...(generate && { constraints }) }),
-      });
+      const payload = { items: usable, generate, n: referencePhoto ? 1 : 4, domain,
+        ...(generate && { constraints }) };
+      let body = JSON.stringify(payload);
+      let headers = { "Content-Type": "application/json" };
+      if (generate && domain === "lego" && sourcePhoto && !sourcePhoto.type.startsWith("video/")) {
+        body = new FormData();
+        body.append("payload", JSON.stringify(payload));
+        body.append("source", sourcePhoto);
+        if (referencePhoto) body.append("reference", referencePhoto);
+        partsPhotos.forEach((photo)=>body.append("parts",photo));
+        headers = {};
+      }
+      const response = await fetch("/api/vision/options", { method: "POST", headers, body });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
       setState((s) => ({
@@ -123,26 +142,27 @@ export default function Options({ items, domain = "lego", constraints = "", onCh
   const currentDesign = design?.inputs === designInputs ? design : null;
   const generated = currentDesign?.options || [];
   const notes = currentDesign?.notes || [];
-  const fitting = data?.library.filter((o) => o.complete) || [];
-  const close = data?.library.filter((o) => !o.complete && o.missing <= 4) || [];
+  const fitting = referencePhoto ? [] : data?.library.filter((o) => o.complete) || [];
+  const close = referencePhoto ? [] : data?.library.filter((o) => !o.complete && o.missing <= 4) || [];
   return (
     <section>
-      <h2>What can I build?</h2>
-      <p className="lede">{domain === "objects3d" ? "Jarvis designs a 3D stack-and-balance build from exactly the parts you have, then checks it for overlaps, floating parts and toppling. It models only resting and balancing, not glue, screws or tape." : domain === "anything" ? "Jarvis thinks up projects from exactly the parts you have. Check the list first: ideas are only as good as it. Jarvis checks the listed parts against your inventory. Use Check my work as you go." : "Jarvis looks through saved builds, and can also design new ones from exactly the parts you have."}</p>
+      <h2>{referencePhoto ? "Build from your parts and reference" : "What can I build?"}</h2>
+      <p className="lede">{referencePhoto ? "Jarvis creates its own assembly guide from your current parts and the target appearance in your reference. It does not look up or copy a manual. Inferred connections are identified during guidance." : domain === "objects3d" ? "Jarvis designs a 3D stack-and-balance build from exactly the parts you have, then checks it for overlaps, floating parts and toppling. It models only resting and balancing, not glue, screws or tape." : domain === "anything" ? "Jarvis thinks up projects from exactly the parts you have. Check the list first: ideas are only as good as it. Jarvis checks the listed parts against your inventory. Use Check my work as you go." : "Jarvis looks through saved builds, and can also design new ones from exactly the parts you have."}</p>
       <Fixer rows={rows} setRows={setRows} solids={solids} sizing={sizing} onSize={() => fillSizes(rows)} />
       {sizeNotes.map((n) => <p key={n} className="lede">{n}</p>)}
       <div className="vp-actions" style={{ marginBottom: 18 }}>
         <button type="button" className="vp-go" onClick={() => load(true)} disabled={!!loading || sizing || !ready}>
-          {loading === "design" ? "Designing…" : "Design something for me"}
+          {loading === "design" ? "Planning…" : referencePhoto ? "Generate my assembly guide" : "Design something for me"}
         </button>
-        {domain !== "anything" && domain !== "objects3d" && (
+        {!referencePhoto && domain !== "anything" && domain !== "objects3d" && (
           <button type="button" className="vp-ghost" onClick={() => load(false)} disabled={!!loading || usable.length === 0}>
             {loading === "library" ? "Looking…" : "Show saved builds"}
           </button>
         )}
       </div>
-      {loading === "design" && <p className="lede">Designing ideas and checking them against your parts list. This can take up to a minute.</p>}
+      {loading === "design" && <p className="lede">Generating your guide from the photos. Any disputed joins will be highlighted for review instead of discarding the plan.</p>}
       {error && <div className="vp-error" role="alert"><b>That did not work.</b>{error}</div>}
+      {data?.generated?.[0]?.build?.meta?.user_confirmed_facts?.filter((fact) => typeof fact === "string").map((fact) => <p key={fact} className="lede">Confirmed: {fact}</p>)}
       {notes.map((n) => <p key={n} className="lede">{n}</p>)}
       {generated.length > 0 && (
         <>

@@ -26,7 +26,7 @@ function useObjectUrl(file) {
   return url;
 }
 
-function Drop({ title, hint, file, onFile }) {
+function Drop({ title, hint, file, onFile, onFiles }) {
   const input = useRef(null);
   const [over, setOver] = useState(false);
   const url = useObjectUrl(file);
@@ -40,7 +40,7 @@ function Drop({ title, hint, file, onFile }) {
         onClick={() => input.current?.click()}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
-        onDrop={(e) => { e.preventDefault(); setOver(false); take(e.dataTransfer.files[0]); }}
+        onDrop={(e) => { e.preventDefault(); setOver(false); onFiles ? onFiles(Array.from(e.dataTransfer.files)) : take(e.dataTransfer.files[0]); }}
       >
         {file && url && !isVideo ? <img className="vp-thumb" src={url} alt="" />
           : <span className="vp-thumb empty" aria-hidden="true">{isVideo ? "▶" : "+"}</span>}
@@ -50,7 +50,7 @@ function Drop({ title, hint, file, onFile }) {
         </span>
       </button>
       {file && <button type="button" className="vp-clear" onClick={() => onFile(null)} aria-label={`Remove ${title}`}>Remove</button>}
-      <input ref={input} type="file" accept="image/*,video/*" hidden onChange={(e) => { take(e.target.files[0]); e.target.value = ""; }} />
+      <input ref={input} type="file" accept="image/*,video/*" multiple={Boolean(onFiles)} hidden onChange={(e) => { onFiles ? onFiles(Array.from(e.target.files)) : take(e.target.files[0]); e.target.value = ""; }} />
     </div>
   );
 }
@@ -87,8 +87,9 @@ function Ledger({ cls, title, lines, empty }) {
   );
 }
 
-export default function VisionPanel({ onContextChange, constraints, onPromptChange, onPlanTask, planning, checkingPlanner, onCancelPlan, savedExamples }) {
+export default function VisionPanel({ onContextChange, constraints, onPromptChange, onPlanTask, planning, checkingPlanner, onCancelPlan, savedExamples, onProjectReady }) {
   const [pile, setPile] = useState(null);
+  const [partsPhotos,setPartsPhotos] = useState([]);
   const [target, setTarget] = useState(null);
   const [builds, setBuilds] = useState([]);
   const [buildId, setBuildId] = useState("");
@@ -133,7 +134,8 @@ export default function VisionPanel({ onContextChange, constraints, onPromptChan
     try {
       const form = new FormData();
       form.append("file", pile);
-      if (target) form.append("target", target);
+      partsPhotos.forEach((photo)=>form.append("parts",photo));
+      if (target) { form.append("target", target); form.append("target_role", "reference"); }
       else if (buildId) form.append("build_id", buildId);
       if (!buildId || target) form.append("domain", domain);
       const response = await fetch("/api/vision/recognize", { method: "POST", body: form });
@@ -156,7 +158,7 @@ export default function VisionPanel({ onContextChange, constraints, onPromptChan
   const buildName = builds.find((b) => b.id === buildId)?.name;
 
   if (chosen) {
-    return <Walkthrough build={chosen} photoUrl={pileIsVideo ? "" : pileUrl} sightings={boxes}
+    return <Walkthrough build={chosen} onPrepareProject={onProjectReady ? (plan) => {setChosen(null);onProjectReady(plan);} : undefined} photoUrl={pileIsVideo ? "" : pileUrl} sightings={boxes}
                         onBack={() => setChosen(null)} />;
   }
 
@@ -179,9 +181,23 @@ export default function VisionPanel({ onContextChange, constraints, onPromptChan
                     onChange={(event) => onPromptChange(event.target.value)} disabled={planning || loading} />
         </label>
         <div className="vp-uploads">
-          <Drop title="Your parts" hint="Drop a photo or video, or click to choose" file={pile} onFile={(file) => { if (!loading && !planning) { setPile(file); setResult(null); } }} />
+          <Drop title="Your parts" hint="Drop or select multiple photos of your parts" file={pile}
+            onFile={(file)=>{if (!loading && !planning) {setPile(file || partsPhotos[0] || null);if (!file) setPartsPhotos((photos)=>photos.slice(1));setResult(null);}}}
+            onFiles={(files)=>{
+              if (loading || planning || !files.length) return;
+              const selected=files.filter((f)=>f.type.startsWith("image/") || (!pile && files.length===1 && f.type.startsWith("video/")));
+              const existing=[...(pile ? [pile] : []),...partsPhotos];
+              const keys=new Set(existing.map((f)=>`${f.name}:${f.size}:${f.lastModified}`));
+              const combined=[...existing,...selected.filter((f)=>{const key=`${f.name}:${f.size}:${f.lastModified}`;if (keys.has(key)) return false;keys.add(key);return true;})];
+              if (combined.length>12) {setError("Choose up to 12 parts photos per scan.");return;}
+              setPile(combined[0] || null);setPartsPhotos(combined.slice(1));setResult(null);
+            }} />
           <Drop title="Reference build" hint="Optional photo of what you’re building" file={target} onFile={setTarget} />
         </div>
+        {partsPhotos.length>0 && <div className="vp-uploads">
+          {partsPhotos.map((photo,index)=><Drop key={`${photo.name}-${index}`} title={`Parts photo ${index+2}`} file={photo}
+            onFile={(file)=>{if (loading || planning) return;setPartsPhotos((photos)=>file ? photos.map((p,i)=>i===index?file:p) : photos.filter((_,i)=>i!==index));setResult(null);}} />)}
+        </div>}
         <div className="vp-intake-footer">
           <label className="vp-build">
             Build type
@@ -268,10 +284,10 @@ export default function VisionPanel({ onContextChange, constraints, onPromptChan
                       })}
                     </ul>
                   )}
-                  <p className="vp-total">{totalParts} parts in {result.items.length} kinds. The bar shows how sure the model is.</p>
+                  <p className="vp-total">{totalParts} visible items in {result.items.length} groups, including assembled sections. Bars show identification confidence, not verified dimensions or connections.</p>
                 </section>
 
-                <Options items={result.items} domain={result.domain || domain} constraints={constraints.trim()} onChoose={setChosen} />
+                <Options items={result.items} domain={result.domain || domain} constraints={constraints.trim()} sourcePhoto={pile} partsPhotos={partsPhotos} referencePhoto={target} onChoose={setChosen} />
 
                 {cmp && (
                   <section>

@@ -65,6 +65,101 @@ class LiveRegressionTests(unittest.TestCase):
             result=self.post('reference-model',{})
             self.assertEqual(result['status'],'waiting_for_guidance');factory.assert_not_called()
 
+    def test_conversation_uses_detailed_fresh_camera_and_expires_stale_views(self):
+        import numpy as np
+        self.session.latest_frame = np.zeros((900, 1600, 3), dtype=np.uint8)
+        self.session.latest_frame_at = api.clock()
+        with mock.patch('jarvis_loop.plan.encode_frame', return_value=(b'photo', 'image/jpeg')) as encode:
+            _, context, _, image = api._conversation_snapshot(self.session)
+        self.assertEqual(image, (b'photo', 'image/jpeg'))
+        self.assertEqual(encode.call_args.kwargs['max_side'], 1600)
+        self.assertIn('not the user', context)
+        self.session.latest_frame_at = api.clock() - 4
+        self.assertIsNone(api._conversation_snapshot(self.session)[3])
+
+    def test_disputed_visual_claim_does_not_recycle_assistant_guesses(self):
+        prompt = speech.build_reply_prompt('No, take a close look', None, history=[
+            {'role': 'model', 'text': 'The beige end points toward your chest.'},
+            {'role': 'user', 'text': 'I am holding the chassis.'}])
+        self.assertNotIn('The beige end points toward your chest.', prompt)
+        self.assertIn('I am holding the chassis.', prompt)
+        self.assertIn('Re-identify', prompt)
+
+    def test_spoken_question_carries_its_own_camera_image(self):
+        import cv2, numpy as np
+        captured = {}
+        def stream(client, data, context, history, image, **kwargs):
+            captured['image'] = image
+            yield {'type': 'relevance', 'decision': 'background'}
+        photo = cv2.imencode('.jpg', np.full((600, 900, 3), 180, dtype=np.uint8))[1].tobytes()
+        with mock.patch.dict('os.environ', {'GEMINI_API_KEY': 'test'}), \
+             mock.patch.object(speech, 'literal_transcript', return_value='Take a close look'), \
+             mock.patch.object(speech, 'stream_audio_reply', side_effect=stream):
+            response = self.client.post(f'/api/loop/sessions/{self.session.id}/audio?stream=1', data={
+                'audio': (io.BytesIO(LiteralAudioTests().wav(.1)), 'speech.wav'),
+                'frame': (io.BytesIO(photo), 'current.jpg'), 'turn': '1'})
+            self.assertEqual(response.status_code, 200)
+            response.get_data()
+        self.assertIsNotNone(captured['image'])
+        self.assertEqual(self.session.latest_frame.shape[:2], (600, 900))
+
+    def test_spoken_step_announcement_cannot_outrun_server_progress(self):
+        self.assertTrue(speech.announces_other_step("We can move to step three now, attaching the green plates.", 1))
+        self.assertFalse(speech.announces_other_step("We can move to step three now.", 3))
+        self.assertFalse(speech.announces_other_step("The studs are visible now.", 1))
+
+    def test_explicit_start_emits_first_step_once(self):
+        with mock.patch.object(api, 'background_judging', True):
+            session = api.Session(self.plan, ScriptedJudge(), None, None)
+        api._sessions[session.id] = session
+        path = f'/api/loop/sessions/{session.id}/start'
+        first = self.client.post(path).get_json()
+        self.assertTrue(first['state']['guidance_started'])
+        self.assertEqual(first['state']['step'], 1)
+        self.assertTrue(any(event['kind'] == 'step' for event in first['events']))
+        self.assertEqual(self.client.post(path).get_json()['events'], [])
+
+    def test_typed_wake_starts_without_a_conversation_model(self):
+        with mock.patch.object(api, 'background_judging', True):
+            session = api.Session(self.plan, ScriptedJudge(), None, None)
+        api._sessions[session.id] = session
+        with mock.patch.object(api, '_converse') as converse:
+            response = self.client.post(f'/api/loop/sessions/{session.id}/say', json={'text': "Jarvis, let's start."})
+        self.assertTrue(response.get_json()['state']['guidance_started'])
+        converse.assert_not_called()
+
+    def test_start_phrase_accepts_natural_variants_but_not_quoted_room_speech(self):
+        from jarvis_audio.api import is_start_phrase
+        for text in ("OK Jarvis, let's start.", "Jarvis start", "Hey Jarvis, let's get started"):
+            self.assertTrue(is_start_phrase(text), text)
+        self.assertFalse(is_start_phrase('He said Jarvis start and walked away'))
+
+    def test_verified_advance_is_atomic_without_separate_prepare(self):
+        self.session.engine.confirm_step(self.session.now())
+        first = self.post('advance', {'step': 1})
+        self.assertEqual(first['state']['step'], 2)
+        self.assertEqual(self.post('advance', {'step': 1})['state']['step'], 2)
+
+    def test_speech_does_not_erase_recent_partial_confirmation(self):
+        self.session.pipeline.completion_count=1
+        self.session.pipeline._completion_at=self.session.now()
+        result=self.post('interrupt',{'turn':1})
+        self.assertTrue(result['ok'])
+        self.assertEqual(self.session.pipeline.completion_count,1)
+        self.assertIsNone(self.session.pipeline.pending_completion)
+
+    def test_disputed_connection_is_not_automatically_completed_but_manual_confirmation_works(self):
+        from jarvis_loop.plan import StepJudgement
+        from jarvis_vision.models import Status
+        self.session.plan.steps[0].reference=json.dumps({'review_required':True,'review_issues':['Unresolved join']})
+        result=StepJudgement(build_id=self.session.pipeline.build.build_id,step=1,status=Status.CORRECT,confidence=.99,
+            timestamp=10,method='model',step_action='next',verification_checks=[{'visible':True,'satisfied':True,'evidence':'matches'}])
+        self.assertIsNone(self.session.pipeline._publish(result))
+        self.assertEqual(self.session.pipeline.step,1)
+        self.assertIsNone(self.session.pipeline.pending_completion)
+        self.assertEqual(self.session.pipeline.last_judgement.reason,'plan_step_needs_review')
+        self.assertEqual(self.post('confirm',{'from_step':1})['state']['step'],2)
+
 class LiteralAudioTests(unittest.TestCase):
     def wav(self,amplitude=0):
         out=io.BytesIO()
