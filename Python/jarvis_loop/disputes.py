@@ -26,10 +26,18 @@ def note_dispute(session, words):
     return True
 
 
-def guard_disputed_reply(session, text):
+def guard_disputed_reply(session, text, question=None):
     if getattr(session.pipeline,"disputed_step",None)!=session.pipeline.step:
         return text
-    if not re.search(r"\b(?:gap|not (?:fully )?(?:connected|attached|joined)|aren.t|haven.t|detach|unsnap|still separated|still backwards|press|push|squeeze|slide|snap|lower|drop|place|attach|mount(?:ed)?)\b",text or "",re.I):
+    turn=session.conversation_turn
+    if getattr(session,"dispute_reply_turn",None)==turn:
+        return ""  # A rejected correction stops the remainder of that same reply.
+    # Preserve explanations and attachment instructions. Only a repeated claim that the
+    # EXISTING join is wrong (or an instruction to force a failed fit) needs replacement.
+    correction_claim = re.search(r"\b(?:gap|backwards|upside down|wrong (?:piece|assembly|section)|detach|unsnap|(?:not|aren.t|isn.t|haven.t|hasn.t)\s+(?:(?:fully|properly|yet|been)\s+)*(?:connected|attached|joined|mounted|seated|snapped|engaged))\b", text or "", re.I)
+    forcing_failed_fit = getattr(session,"fit_dispute",{}).get("failed_fit") and re.search(
+        r"\b(?:force|harder|squeeze|push|press)\b", text or "", re.I)
+    if not correction_claim and not forcing_failed_fit:
         return text
     turn=session.conversation_turn
     if getattr(session,"dispute_reply_turn",None)==turn:

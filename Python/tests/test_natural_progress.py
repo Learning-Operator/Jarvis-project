@@ -69,7 +69,8 @@ class NaturalProgressTests(unittest.TestCase):
             response=self.client.post(f"/api/loop/sessions/{self.s.id}/say",json={"text":words})
         self.assertEqual(response.json["state"]["step"],2)
         answers=[event["text"] for event in response.json["events"] if event.get("source")=="conversation"]
-        self.assertEqual(answers,[self.plan.steps[1].instruction])
+        self.assertEqual(answers,[])  # The step event is the single transcript announcement.
+        self.assertEqual(len([event for event in response.json["events"] if event.get("kind")=="step" and event.get("step")==2]),1)
 
     def test_spoken_report_updates_ui_before_destination_speech(self):
         words="That's finished; both sides are in."
@@ -84,9 +85,49 @@ class NaturalProgressTests(unittest.TestCase):
              mock.patch.object(speech,"stream_audio_reply",side_effect=source):
             response=self.client.post(f"/api/loop/sessions/{self.s.id}/audio?stream=1",data={"audio":(io.BytesIO(self.wav()),"speech.wav"),"turn":"1"})
             packets=[json.loads(line) for line in response.data.decode().splitlines()]
-        progress=next(i for i,p in enumerate(packets) if p["type"]=="progress")
+        progress=next(i for i,p in enumerate(packets) if p["type"]=="progress" and p["state"]["step"]==2)
         spoken=next(i for i,p in enumerate(packets) if p["type"]=="speech")
         self.assertLess(progress,spoken)
         self.assertEqual(packets[progress]["state"]["step"],2)
         self.assertEqual([p["text"] for p in packets if p["type"]=="speech"],[self.plan.steps[1].instruction])
         self.assertEqual(packets[-1]["answer"]["state"]["last_progress"]["source"],"user_confirmation")
+
+    def test_spoken_explicit_next_is_not_blocked_by_review(self):
+        self.plan.steps[0].reference=json.dumps({"review_required":True})
+        with mock.patch.dict("os.environ",{"GEMINI_API_KEY":"test"}), mock.patch.object(speech,"literal_transcript",return_value="Give me the next step"):
+            response=self.client.post(f"/api/loop/sessions/{self.s.id}/audio?stream=1",data={"audio":(io.BytesIO(self.wav()),"speech.wav"),"turn":"1"})
+            packets=[json.loads(line) for line in response.data.decode().splitlines()]
+        self.assertEqual(packets[-1]["answer"]["state"]["step"],2)
+        self.assertEqual([p["text"] for p in packets if p["type"]=="speech"],[self.plan.steps[1].instruction])
+        self.assertEqual(packets[-1]["answer"]["state"]["last_progress"]["source"],"user_request")
+
+    def test_finished_guide_can_answer_completion_question_without_replaying_last_action(self):
+        self.s.pipeline.step=len(self.plan.steps);self.s.pipeline.finished=True
+        words="We're done now, right?"
+        def source(*args,**kwargs):
+            yield {"type":"relevance","decision":"relevant"}
+            yield {"type":"transcript","text":words}
+            yield {"type":"step_action",**self.intent(words)}
+            yield {"type":"speech","text":"The finished shape matches the reference in this view."}
+        with mock.patch.dict("os.environ",{"GEMINI_API_KEY":"test"}), mock.patch.object(speech,"literal_transcript",return_value=words), mock.patch.object(speech,"stream_audio_reply",side_effect=source):
+            response=self.client.post(f"/api/loop/sessions/{self.s.id}/audio?stream=1",data={"audio":(io.BytesIO(self.wav()),"speech.wav"),"turn":"1"})
+            packets=[json.loads(line) for line in response.data.decode().splitlines()]
+        said=[p["text"] for p in packets if p["type"]=="speech"]
+        self.assertEqual(said,["The finished shape matches the reference in this view."])
+        self.assertTrue(self.s.pipeline.finished)
+
+    def test_whats_next_advances_without_waiting_for_response_model(self):
+        with mock.patch.object(api,"_converse") as model:
+            result=self.client.post(f"/api/loop/sessions/{self.s.id}/say",json={"text":"What's the next step?"})
+        model.assert_not_called()
+        self.assertEqual(result.json["state"]["step"],2)
+        self.assertTrue(result.json["navigation"]["applied"])
+
+    def test_streamed_next_has_only_one_destination_transcript_entry(self):
+        with mock.patch.dict("os.environ",{"GEMINI_API_KEY":"test"}), mock.patch.object(speech,"literal_transcript",return_value="What's the next step?"):
+            response=self.client.post(f"/api/loop/sessions/{self.s.id}/audio?stream=1",data={"audio":(io.BytesIO(self.wav()),"speech.wav"),"turn":"1"})
+            packets=[json.loads(line) for line in response.data.decode().splitlines()]
+        answer=packets[-1]["answer"]
+        announcements=[event for event in answer["events"] if event.get("kind") in ("step","advice") and event.get("step")==2]
+        self.assertEqual(len(announcements),1)
+        self.assertEqual(announcements[0]["kind"],"step")

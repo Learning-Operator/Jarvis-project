@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import threading
 import time
 import uuid
@@ -183,7 +184,7 @@ class Session:
                                      completion_confirmations=2 if background_judging else 1,
                                      min_interval=1.0 if watching else 4.0)
         self.engine = LoopEngine(self.pipeline, advisor, outputs=[self._record], intro=plan_intro(plan),
-                                 finished_text=("That covers the available steps."
+                                 finished_text=("You’ve reached the end of this guide."
                                      if plan.meta.get("guide_status") in ("partial", "needs_review") or plan.meta.get("incomplete_target") else "Task complete. Nice work!"), history_size=20)
 
     def _deliver(self, job: Any, verdict: Any, error: Any) -> None:
@@ -240,6 +241,7 @@ class Session:
             "judge": getattr(self.judge, "name", "vision model"),
             "advisor": getattr(self.advisor, "name", None) if self.advisor is not None else None,
             "looks": self.pipeline.checks + self.pipeline.fast_checks,
+            "vision_busy": bool(self.pipeline._pending or self.pipeline._confirm_pending),
             "verification_reason":getattr(last,"reason",None),
             "review_required":step_needs_review(self.plan.steps[self.pipeline.step - 1]),
             "verification_checks":getattr(last,"verification_checks",[]) if last else [],
@@ -446,24 +448,61 @@ def calibrate_board(session_id: str):
     return _act(session_id, apply)
 
 
-def _conversation_snapshot(session):
+def _conversation_snapshot(session, *, compact=False):
     from .plan import encode_frame
     step_index = session.pipeline.step
     step = session.plan.steps[min(step_index, len(session.plan.steps)) - 1]
     context = (f"Task: {session.plan.title}. Goal: {session.plan.goal}. "
                f"Current step number {step_index}; proposed action: {step.instruction}. "
                f"Expected appearance: {step.expected_result}.\n{step.reference}")
+    if getattr(step,"pick_up",""):
+        context += "\nPiece selection from the planner: " + step.pick_up
+    if getattr(step,"placement",""):
+        context += "\nPlacement from the planner (check against the reference): " + step.placement
+    if not session.engine._started:
+        context += ("\nGUIDANCE HAS NOT STARTED. Listen and answer preparation questions about this selected "
+            "project. Do not ignore the question or require the start phrase merely to answer. Do not "
+            "ask what project to create. Use step_action:stay; the start phrase begins the actual "
+            "walkthrough separately. Explain the first action when asked, without starting it.")
     context += f"\nGuidance paused: {session.paused}. Questions stay on the current step. Clear reports that the action is done can confirm it in ordinary language; the server commits any move and supplies the destination instruction."
     context += ("\nOnly the verifier can claim camera-verified completion. A clear user report can instead "
                 "provide user confirmation and move on; do not require command wording. Do not certify "
                 "a fold direction or hidden connection from the user's report alone. A 3D target is "
                 "illustrative and is not camera evidence.")
+    if session.pipeline.finished:
+        context += ("\nThe guide has run out of steps. The last planned action above has already been "
+            "traversed and is NOT an unfinished action to repeat. There is no next numbered step. "
+            "Ending a draft does not prove the target is unfinished or finished. Compare the current "
+            "view to the reference when asked, and report only a specifically visible missing part. "
+            "Use step_action:stay for completion questions. Answer the user's current question using the "
+            "camera and reference; do not repeat the end-of-guide announcement as an answer. "
+            "Do not assert that more assembly is needed solely because the guide was labeled partial. "
+            "If the guide is partial, do not claim that the reference build is finished. Do not "
+            "ask to show the build or reference again when those images are already supplied.")
     from jarvis_vision.part_facts import step_needs_review
     if step_needs_review(step):
-        context += ("\nIMPORTANT: THE CURRENT CONNECTION IS DISPUTED. The action text above is a rejected "
-            "hypothesis, not an instruction to execute. Answer questions using actual original/current images "
+        context += ("\nIMPORTANT: The current attachment needs resolution. Separate WHERE the piece belongs "
+            "in the target from HOW its hidden connectors fit. A hidden bottom face does not by itself "
+            "make the target position unknown. When asked where or how to place it, answer using "
+            "visible target landmarks, the destination piece and the required orientation. Do not "
+            "replace that explanation with a generic request to show connection faces. Never demand "
+            "an underside view merely to explain a location visible in the target. Do not guess stud "
+            "rows when the target does not establish them; ask about the particular target area "
+            "instead. Treat the proposed action as a hypothesis and reconsider specific "
+            "contradictions. Answer questions using actual original/current images "
             "and the specific review_issues in its reference. Do not insist on the proposed front/back, "
             "surface or motion. A correction from the user requires reconsideration, not defending the plan. "
+            "When a new view establishes a usable action, include plan_revision with specific current-view "
+            "evidence to resolve this step, even if its wording stays similar. Stay on the same step while "
+            "resolving it. Showing the parts, being ready, or saying here you go is not assembly completion. "
+            "The review flag itself is never a reason to request another view. If the parts or "
+            "connection faces are already visible, use the current image instead of requesting them again. "
+            "For questions about four versus eight studs, distinguish the TOTAL bumps on a 2x4 piece "
+            "(eight) from how many the target overlap actually uses. Dimensions alone do not prove "
+            "the overlap: use reference edges and visible placement, and do not invent that number. "
+            "An acknowledged instruction is not evidence that a different placement is required. "
+            "If you have already asked for a view, answer from the new image rather than repeating the same "
+            "request; if a feature is still hidden, name that specific feature in a different useful question. "
             "If a replacement join is established, use plan_revision to change it; otherwise explain the "
             "specific uncertainty and ask one useful question. Do not announce review or uncertainty status aloud. Ask the specific question needed to resolve it instead.")
     if session.plan.meta.get("user_confirmed_facts"):
@@ -519,9 +558,17 @@ def _conversation_snapshot(session):
         from .camera_details import current_views
         observation=getattr(session.pipeline.last_judgement,"placement_observation",None)
         from .placement_evidence import connection_for
-        image = current_views(session.latest_frame,session.pipeline._look_box,observation,
-            include_details=bool(connection_for(session.plan,step_index))) + references
+        views = current_views(session.latest_frame,session.pipeline._look_box,observation,
+            include_details=bool(connection_for(session.plan,step_index)))
+        # Keep current overview + contact details and original source/target. Full multi-view
+        # verification remains on the independent camera path rather than every voice reply.
+        image = (views[:3] + references[:2]) if compact else views + references
         context += "\nOriginal parts and target photos accompany this turn. Check module identity against them; the generated instructions may be wrong. Do not defend a plan that contradicts those images."
+    elif references:
+        image=references[:2] if compact else references
+        context += ("\nOriginal parts and target photos are available even though there is no current "
+            "camera frame. Use them to explain intended placement. They are historical references, "
+            "not evidence of what the user has completed now.")
     return step_index, context, history, image
 
 
@@ -586,6 +633,7 @@ def _converse(session_id, question=None, audio_data=None):
         if revised:navigation={"step_action":"stay"}
         nav=_request_step_action(session,navigation,question or "",step_index)
         if nav.get("applied") and nav.get("instruction"):reply=nav["instruction"]
+        if nav.get("reason")=="connection_needs_resolution":reply=nav["instruction"]
         if nav.get("step_action")=="next" and not (nav.get("ready") or nav.get("applied")):
             current=session.plan.steps[session.pipeline.step-1]
             from jarvis_vision.part_facts import reviewed_step_speech
@@ -593,10 +641,10 @@ def _converse(session_id, question=None, audio_data=None):
         from jarvis_vision.part_facts import guard_reply
         from .part_identity import part_question,guard_role_reply
         if speech.step_question(question or "") is None and not part_question(question):
-            reply = guard_reply(reply, session.plan.steps[session.pipeline.step - 1])
+            reply = guard_reply(reply, session.plan.steps[session.pipeline.step - 1], question=question)
         from .disputes import guard_disputed_reply
         if speech.step_question(question or "") is None and not part_question(question):
-            reply = guard_disputed_reply(session,reply)
+            reply = guard_disputed_reply(session,reply,question=question)
             from .placement_evidence import guard_placement_reply
             reply = guard_placement_reply(session,reply)
             from .step_scope import guard_step_scope
@@ -620,8 +668,9 @@ def _converse(session_id, question=None, audio_data=None):
         if reply:
             session.last_question={"step":session.pipeline.step,"at":t,"text":reply[-800:]} if "?" in reply else None
             session.engine.history.append(("jarvis", reply))
-            session.engine._emit([LoopEvent("advice", t, session.pipeline.step, reply,
-                                          trigger="speech", source="conversation")], t)
+            if not (nav.get("applied") and reply.strip()==str(nav.get("instruction") or "").strip()):
+                session.engine._emit([LoopEvent("advice", t, session.pipeline.step, reply,
+                                              trigger="speech", source="conversation")], t)
         return jsonify({"events": session.unsent(before), "state": session.state(), "text": question or "", "allow_reply":allow_reply,"navigation":nav})
 
 
@@ -748,23 +797,33 @@ def _stream_converse(session_id, data):
     client = GeminiRecognizer(model=os.environ.get("JARVIS_CONVERSATION_MODEL"), retries=0)
     if not client.api_key:
         return _error("The conversation model needs a GEMINI_API_KEY.", 503)
+    pretranscribed = None
     if not session.engine._started:
         from jarvis_audio.api import standby_transcript,is_start_phrase
         try:
-            text=standby_transcript(data)
+            pretranscribed=standby_transcript(data)
         except (GeminiError,ValueError) as exc:
             return _error(str(exc),502)
-        with session.lock:
-            before=len(session.events)
-            if is_start_phrase(text) and not session.engine._started:
+        if is_start_phrase(pretranscribed):
+            with session.lock:
+                if client_turn < session.client_turn:
+                    return _error("This speech turn was interrupted.",409)
+                session.client_turn=client_turn
+                if turn_frame is not None:
+                    session.latest_frame=turn_frame.copy();session.latest_frame_at=clock()
+                before=len(session.events)
                 now=session.now()
-                session.pipeline._step_entered_at=now
-                session.engine.start(now)
-            started=session.engine._started
-            answer={"events":session.unsent(before),"state":session.state(),
-                    "text":text if started else "","ignored":not started}
-        packet={"type":"done","answer":answer}
-        return Response(json.dumps(packet)+"\n",mimetype="application/x-ndjson")
+                session.engine.history.append(("user",pretranscribed))
+                session.engine._emit([LoopEvent("user",now,session.pipeline.step,pretranscribed)],now)
+                if not session.engine._started:
+                    session.pipeline._step_entered_at=now
+                    session.engine.start(now)
+                answer={"events":session.unsent(before),"state":session.state(),
+                        "text":pretranscribed,"ignored":False}
+            packets=[{"type":"transcript","text":pretranscribed},{"type":"done","answer":answer}]
+            return Response("".join(json.dumps(packet)+"\n" for packet in packets),mimetype="application/x-ndjson")
+        # Other speech is still a real user turn: answer preparation questions without
+        # starting or advancing the build. Reuse this transcript instead of transcribing twice.
     with session.lock:
         if client_turn < session.client_turn:
             return _error("This speech turn was interrupted.", 409)
@@ -776,7 +835,7 @@ def _stream_converse(session_id, data):
         session.user_turn_until=clock()+45
         turn = session.conversation_turn
         quiet_at_start=session.quiet_mode
-        step_index, context, history, image = _conversation_snapshot(session)
+        step_index = session.pipeline.step
         session.now()
 
     captured_step=step_index
@@ -794,10 +853,16 @@ def _stream_converse(session_id, data):
         started = time.perf_counter()
         first_sentence_ms = None
         source=None
+        user_recorded=False
         # Flush headers before audio-only recognition; never fabricate a transcript from task context.
         yield json.dumps({"type": "ready"}) + "\n"
         try:
-            literal=literal_transcript(client,data)
+            literal=pretranscribed if pretranscribed is not None else literal_transcript(client,data)
+            # The UI can show what was heard before visual reasoning and reply generation.
+            with session.lock:
+                transcript_current = turn == session.conversation_turn and client_turn >= session.client_turn
+            if transcript_current and literal:
+                yield json.dumps({"type":"transcript","text":literal})+"\n"
             with session.lock:
                 stale=turn!=session.conversation_turn or client_turn<session.client_turn
                 if not stale:
@@ -805,7 +870,7 @@ def _stream_converse(session_id, data):
                     note_dispute(session,literal)
                     from .part_identity import note_role_correction
                     note_role_correction(session,literal)
-                step_index,current_context,current_history,current_image=_conversation_snapshot(session)
+                step_index,current_context,current_history,current_image=_conversation_snapshot(session, compact=True)
             if stale:
                 yield json.dumps({"type":"interrupted"})+"\n"
                 return
@@ -842,6 +907,15 @@ def _stream_converse(session_id, data):
                         if stale:
                             yield json.dumps({"type":"interrupted"})+"\n"
                             return
+                        if literal and not user_recorded:
+                            with session.lock:
+                                before_input=len(session.events)
+                                t=session.now()
+                                session.engine.history.append(("user",literal))
+                                session.engine._emit([LoopEvent("user",t,step_index,literal)],t)
+                                user_recorded=True
+                                input_packet={"type":"progress","state":session.state(),"events":session.unsent(before_input)}
+                            yield json.dumps(input_packet)+"\n"
                 if packet["type"] == "control":
                     action=packet["action"]
                     control_action=action
@@ -853,6 +927,9 @@ def _stream_converse(session_id, data):
                             nav=_request_step_action(session,{"step_action":action,"from_step":captured_step,
                                 "basis":"user_request"},heard,step_index)
                         quiet_requested=session.quiet_mode
+                    if nav.get("reason") in ("connection_needs_resolution","waiting_for_start","already_finished") and not quiet_requested:
+                        reply.append(nav["instruction"])
+                        yield json.dumps({"type":"speech","text":nav["instruction"]})+"\n"
                     if action in ("next","back") and nav.get("applied"):
                         yield json.dumps({"type":"progress","state":session.state(),"events":[]})+"\n"
                     if action in ("next","back") and nav.get("applied") and nav.get("instruction") and not quiet_requested:
@@ -876,7 +953,10 @@ def _stream_converse(session_id, data):
                     if revision_error:
                         yield json.dumps({"type":"error","error":revision_error})+"\n"
                         return
-                    block_navigation_speech=packet.get("step_action") in ("next","back") and not (nav.get("ready") or nav.get("applied"))
+                    block_navigation_speech=packet.get("step_action") in ("next","back") and not (nav.get("ready") or nav.get("applied")) and nav.get("reason")!="already_finished"
+                    if nav.get("reason") in ("connection_needs_resolution","waiting_for_start") and not quiet_requested:
+                        reply.append(nav["instruction"])
+                        yield json.dumps({"type":"speech","text":nav["instruction"]})+"\n"
                     packet={"type":"step_action",**nav}
                     # A model's speculative next action is not a reason to silence an ordinary question.
                     if nav.get("applied") and nav.get("instruction"):
@@ -896,13 +976,13 @@ def _stream_converse(session_id, data):
                     with session.lock:
                         original_text=packet["text"]
                         before_guard=packet["text"]
-                        guarded=guard_reply(before_guard, session.plan.steps[session.pipeline.step - 1]) if explanation is None else before_guard
+                        guarded=guard_reply(before_guard, session.plan.steps[session.pipeline.step - 1], question=heard) if explanation is None else before_guard
                         if guarded!=before_guard:
                             if review_response_sent:continue
                             review_response_sent=True
                         packet = {**packet, "text": guarded}
                         from .disputes import guard_disputed_reply
-                        packet = {**packet,"text":guard_disputed_reply(session,packet["text"]) if explanation is None else packet["text"]}
+                        packet = {**packet,"text":guard_disputed_reply(session,packet["text"],question=heard) if explanation is None else packet["text"]}
                         if explanation is None:
                             from .placement_evidence import guard_placement_reply
                             packet={**packet,"text":guard_placement_reply(session,packet["text"])}
@@ -927,17 +1007,18 @@ def _stream_converse(session_id, data):
                     return
                 before = len(session.events)
                 t = session.now()
-                if heard:
+                if heard and not user_recorded:
                     session.engine.history.append(("user", heard))
                     session.engine._emit([LoopEvent("user", t, step_index, heard)], t)
                 if reply:
                     text = " ".join(reply)
                     session.last_question={"step":session.pipeline.step,"at":t,"text":text[-800:]} if "?" in text else None
                     session.engine.history.append(("jarvis", text))
-                    session.engine._emit([LoopEvent("advice", t, session.pipeline.step, text,
-                        trigger="speech", source="conversation",
-                        timings_ms={"conversation": round((time.perf_counter()-started)*1000),
-                                    "first_sentence": first_sentence_ms or 0})], t)
+                    if not (nav.get("applied") and text.strip()==str(nav.get("instruction") or "").strip()):
+                        session.engine._emit([LoopEvent("advice", t, session.pipeline.step, text,
+                            trigger="speech", source="conversation",
+                            timings_ms={"conversation": round((time.perf_counter()-started)*1000),
+                                        "first_sentence": first_sentence_ms or 0})], t)
                 answer = {"events": session.unsent(before), "state": session.state(), "text": heard, "ignored": ignored,"navigation":nav}
             yield json.dumps({"type": "done", "answer": answer}) + "\n"
         except (GeminiError, ValueError) as exc:
@@ -1125,6 +1206,8 @@ def _request_step_action(session,navigation,heard,expected_step):
     current=session.pipeline.step
     result={"step_action":action,"from_step":current,"to_step":current,"ready":False}
     if action=="stay":return result
+    if not session.engine._started:
+        return {**result,"reason":"waiting_for_start","instruction":"Say Jarvis, let’s start when you want to begin the walkthrough."}
     proposed=navigation.get("from_step",expected_step)
     if proposed is None:proposed=expected_step
     if proposed!=current or expected_step!=current:
@@ -1146,7 +1229,10 @@ def _request_step_action(session,navigation,heard,expected_step):
         return {**result,"to_step":session.pipeline.step,"applied":True,
                 "instruction":reviewed_step_speech(session.plan.steps[session.pipeline.step-1])}
     if action!="next":return {**result,"step_action":"stay","reason":"invalid_action"}
-    if session.pipeline.finished:return {**result,"reason":"already_finished"}
+    if session.pipeline.finished:return {**result,"step_action":"stay","reason":"already_finished",
+        "instruction":"You’ve reached the end of this guide."}
+    # An explicit user request/report is user-controlled navigation, not camera proof.
+    # Review flags continue to block automatic visual completion in PlanPipeline.
     if session.paused and not direct:return {**result,"reason":"guidance_paused"}
     if direct:
         if session.paused and semantic and semantic["intent"]=="completion_report":
@@ -1188,7 +1274,8 @@ def _explicit_navigation_response(session_id,action,spoken_request=None):
         if spoken_request:
             session.engine.history.append(("user",heard))
             session.engine._emit([LoopEvent("user",session.now(),session.pipeline.step,heard)],session.now())
-        nav=_request_step_action(session,{"step_action":action,"from_step":expected},heard,expected)
+        nav=_request_step_action(session,{"step_action":action,"from_step":expected,
+            "manual_confirmation":spoken_request is None},heard,expected)
         return jsonify({"navigation":nav,"state":session.state(),"events":session.unsent(before),"text":spoken_request or ""})
 
 

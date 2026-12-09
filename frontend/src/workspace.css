@@ -144,3 +144,10 @@ input[type="checkbox"] { accent-color: #ddd; }
 .voice-gate-meter i {display:block;height:100%;background:#777;transition:width .08s;}
 .voice-gate-meter.is-open i {background:#ddd;}
 .voice-gate-meter b {position:absolute;top:0;bottom:0;width:2px;background:white;}
+
+/* Shared, quiet activity feedback for camera checks and voice requests. */
+.jarvis-activity {display:inline-flex;align-items:center;gap:8px;color:#bbb;}
+.jarvis-spinner {display:inline-block;flex:none;width:12px;height:12px;box-sizing:border-box;border:1.5px solid #444;border-top-color:#eee;border-radius:50%;animation:jarvis-spin .8s linear infinite;vertical-align:middle;}
+.lv-verdict .jarvis-spinner {margin-right:8px;}
+@keyframes jarvis-spin {to {transform:rotate(360deg);}}
+@media (prefers-reduced-motion:reduce) {.jarvis-spinner {animation:none;border-color:#888;border-top-color:#fff;}}

@@ -22,11 +22,28 @@ test("an unreviewed edit stays flagged and cannot be announced as a checked acti
  const build=applyGuideEdits(make(),{2:{instruction:"Move fin.",expected_result:"Fin rests here.",reviewed:false}});
  assert.equal(stepReview(build.steps[1]),true);assert.equal(build.meta.review_pending,true);
  assert.doesNotMatch(stepAnnouncement(build.steps[1]),/uncertain|needs review|Wrong parent/i);
- assert.match(stepAnnouncement(build.steps[1]),/mating faces/);
+ assert.doesNotMatch(stepAnnouncement(build.steps[1]),/hold|show|faces/i);
  assert.deepEqual(referenceData(build.steps[1]).review_issues,["Wrong parent"]);
 });
 test("a setup action can be edited without inventing an attachment parent",()=>{
  const build=applyGuideEdits(make(),{1:{instruction:"Place chassis flat.",expected_result:"Wheels touch table.",reviewed:true}});
  assert.equal(build.steps[0].instruction,"Place chassis flat.");
  assert.throws(()=>applyGuideEdits(make(),{2:{instruction:"",expected_result:"x",reviewed:true}}));
+});
+
+test("disputed step prompt identifies its two pieces rather than hiding behind generic fit checks",()=>{
+ const step={instruction:"Attach the grey rock section to the white base.",reference:JSON.stringify({review_required:true,
+  uses:[{source_id:"rock",kind:"module",attributes:{description:"grey rock section"}},{source_id:"base",kind:"plate",attributes:{description:"white base"}}],
+  connection:{moving_source_id:"rock",anchor_source_id:"base"}})};
+ assert.match(stepAnnouncement(step),/grey rock section/);
+ assert.match(stepAnnouncement(step),/white base/);
+ assert.doesNotMatch(stepAnnouncement(step),/Show the two mating faces/);
+});
+
+test("legacy stringified list labels do not leak brackets into speech",()=>{
+ const step={instruction:"Place the gray 2x4 brick on the white base.",reference:JSON.stringify({review_required:true,
+ uses:[{source_id:"a",attributes:{visual_landmarks:"['gray 2x4 brick']"}},{source_id:"b",attributes:{visual_landmarks:'["white base"]'}}],
+ connection:{moving_source_id:"a",anchor_source_id:"b"}})};
+ assert.match(stepAnnouncement(step),/gray 2x4 brick/);
+ assert.doesNotMatch(stepAnnouncement(step),/\[|\]/);
 });

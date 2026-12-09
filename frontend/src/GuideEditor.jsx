@@ -1,7 +1,9 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {applyGuideEdits,referenceData,stepReview} from "./guide-review.js";
 
 export default function GuideEditor({guide,onSave}) {
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>setExpanded(false),[guide]);
   const [edits,setEdits]=useState({});
   const [note,setNote]=useState("");
   const [order,setOrder]=useState(null);
@@ -18,7 +20,7 @@ export default function GuideEditor({guide,onSave}) {
       return result;
     });
   }
-  return <details className="vp-guide-editor" open={guide.meta?.review_pending || undefined}>
+  return <details className="vp-guide-editor" open={expanded} onToggle={(event)=>setExpanded(event.currentTarget.open)}>
     <summary>Review and edit guide</summary>
     <p className="lede">Correct the action, part connection and visible result. Checked steps can then use automatic camera verification.</p>
     {ordered.map((step,position) => {

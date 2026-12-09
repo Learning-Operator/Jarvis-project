@@ -28,6 +28,14 @@ class StepScopeTests(unittest.TestCase):
             self.assertEqual(guard_step_scope(self.plan,1,words),self.plan.steps[0].instruction)
         self.assertEqual(guard_step_scope(self.plan,1,"The round tile marks the front section."),"The round tile marks the front section.")
 
+    def test_setup_allows_identifying_a_held_preassembled_piece(self):
+        words = "You're holding a black chassis with wheels attached underneath."
+        self.assertEqual(guard_step_scope(self.plan, 1, words), words)
+        words = "That is the white plate, with studs on top of its flat base."
+        self.assertEqual(guard_step_scope(self.plan, 1, words), words)
+        words = "That is the white plate. Now attach it on top of the chassis."
+        self.assertEqual(guard_step_scope(self.plan, 1, words), self.plan.steps[0].instruction)
+
     def test_visible_setup_can_finish_without_connection_only_confidence_rules(self):
         pipe=PlanPipeline(self.plan,None,defer_advance=True,completion_confirmations=2)
         verdict={"state":"done","confidence":.9,"step_action":"next","seen":"Cockpit is flat with controls up",

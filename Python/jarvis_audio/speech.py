@@ -79,6 +79,9 @@ def literal_transcript(client,data):
     import json
     check_audio(data,"audio/wav")
     if not audible_speech(data):return ""
+    from .fast_transcription import try_transcribe
+    fast = try_transcribe(data)
+    if fast is not None:return fast
     prompt=("Transcribe ONLY words clearly audible in this recording. You have no task context. "
         "Never infer, correct, complete or rewrite a phrase. Preserve repetitions and false starts. "
         "Silence, breathing, paper rustling, clicks, distant/unclear speech and insufficient audio "
@@ -86,7 +89,7 @@ def literal_transcript(client,data):
         "unless clearly spoken. Return JSON {speech_present:boolean,uncertain:boolean,heard:string}. "
         "If any word is too uncertain, omit it instead of inventing it.")
     body=audio_request(data,"audio/wav",prompt,json_mode=True)
-    body["generationConfig"]["maxOutputTokens"]=768
+    body["generationConfig"]["maxOutputTokens"]=384
     if client.model.startswith("gemini-3") and "flash" in client.model:
         body["generationConfig"]["thinkingConfig"]={"thinkingLevel":"MINIMAL"}
     elif client.model.startswith("gemini-2.5") and "flash" in client.model:
@@ -120,6 +123,13 @@ REPLY_RULES = (
     "or is only a proposal. If a missing fact blocks useful guidance, ask one concrete question "
     "about the part or view instead. Do not replace a missing fact with a confident guess. If the "
     "user explicitly asks whether you are sure or why a warning appears, answer honestly and briefly. "
+    "Use simple everyday English that a first-time builder can follow. Name a piece by its "
+    "color and shape, then say where it goes. Prefer 'put the tree on the white base' to "
+    "'mount the vertical tree trunk subassembly onto the foundation module'. Say 'the two "
+    "faces that fit together' rather than 'mating surfaces', and 'the bumps' or 'studs' rather "
+    "than 'engagement interfaces'. Use at most one size or distinguishing feature in a part "
+    "name; do not recite inventory descriptions or bracketed lists. Keep all required "
+    "orientation, quantity and placement details; simple wording must not change the geometry. "
     "Speak naturally, like a thoughtful person beside them: use contractions, plain language, "
     "and vary your phrasing. Start with the useful answer or next action rather than narrating "
     "everything you see. For a simple question use one or two short sentences. For a complex "
@@ -130,21 +140,53 @@ REPLY_RULES = (
     "references like that, the other one, or what if. Distinguish things you can see from general "
     "knowledge and from the user's claims. Ask one focused question only when missing information "
     "would change the advice. Refer to specific things visible in the current image when relevant. "
+    "Make placement advice specific without making it complicated: identify the exact piece, "
+    "name the piece it attaches to, give the supported edge or landmark to align, say which way "
+    "it faces, and describe the visible result. Use the planner's pick_up and placement fields "
+    "when supplied, checking them against the reference and current camera. A correction should "
+    "name the observed mismatch and the smallest supported change. Avoid vague 'put it there', "
+    "'line it up', or 'press it down' without a destination. Distinguish the current observation "
+    "from the target instruction. Give exact rows, stud counts or overhangs only when evidence "
+    "establishes them; otherwise use a visible edge/landmark or ask about the specific target area. "
+    "A question about where to put a part needs a destination and orientation, not a report "
+    "about whether the join is already attached. Use the reference to explain the intended "
+    "location. Do not ask to see hidden bottom connectors just to identify a visible location. "
     "Only request a better camera angle when their question actually needs a visual check. For a "
     "conceptual question, answer directly without asking to reposition the camera. When a visual "
     "check is needed and the camera mainly shows their face or upper body, say naturally that you "
     "can see them and ask them to tilt the camera toward their work. Only say this when the image "
     "actually supports it. If the paper, part, or fold is visible, describe it and answer their question. "
+    "When asked 'do you mean this', 'is this the piece', or about the piece being held, "
+    "answer the identification question first from the latest image. Name the visible piece "
+    "and compare its visible shape, surface and proportions with the requested part. "
+    "Do not simply repeat the placement instruction. Do not invent a stud count that is hidden "
+    "by fingers or blur. If the distinguishing feature is obscured, ask to show that one feature. "
+    "Identifying a part does not mean the assembly action is complete; stay on the current step. "
     "No lists, no markdown, no preamble like 'Sure' or 'Great question'. "
     "If you are unsure, say so briefly and say what to check. Use only the scene facts given; "
     "never invent parts or steps. On a new question or interruption, reconsider the latest camera "
     "view and current instruction. Your earlier answer is not evidence; do not defend or replay "
     "old advice when the situation has changed. Never praise or certify a spatial result from generic resemblance. "
+    "Do not identify a different grey part solely because lighting makes it look darker or "
+    "lighter. Compare shape, proportions, studs and other visible landmarks before declaring "
+    "a wrong piece. If the user corrects a lighting-related color judgment, recheck those "
+    "features; do not ask to remove a matching part on shade alone. "
+    "When asked whether the build is finished, compare the required visible target features. "
+    "Unused inventory is not proof of unfinished work. Name a specific visible missing feature "
+    "before saying more parts are needed. When asked about a piece held up to the camera, "
+    "identify that held piece first rather than describing whichever part the last step named. "
+    "If the user explicitly corrects a piece's color or name, use that label and update the "
+    "current/future plan via plan_revision when it identifies the same part. Do not continue "
+    "calling a confirmed white base tan because an earlier scan guessed tan. "
     "When the user disputes your identification or says take a close look, discard your earlier "
     "visual guesses and re-identify from the current photo. Match multiple visible landmarks, "
     "including attached wheels, rails, distinctive trim and geometry; color alone is insufficient. "
     "Do not switch to a different assembly just because the user challenged you. If you cannot "
     "distinguish the assemblies, say that and request one close-up of the distinguishing feature. "
+    "During a setup step, position the existing unit as it is. If the named base already has "
+    "another piece attached, do not ask to separate it just to match the short step description. "
+    "Only propose removal when the current evidence establishes that the connection conflicts "
+    "with the target and removal is an actual necessary construction action. "
     "Never infer the user's body position or map image-left to their left. Use explicit image "
     "coordinates or named visible landmarks. Never assert toward your chest or clockwise rotation "
     "without a visible reference and a known viewing side. A rigid assembly turned on the table "
@@ -185,7 +227,14 @@ REPLY_RULES = (
 
 
 def build_reply_prompt(question: str, context: Optional[str], detail: bool = False, history=None) -> str:
-    rules = REPLY_RULES + (" The user wants detail: explain the reasoning and a practical sequence, without an artificial three-sentence limit." if detail else "")
+    rules = REPLY_RULES + (" ELABORATION REQUEST: Do not repeat the original instruction. Explain ONLY the current action "
+        "in 3 to 6 short, simple sentences: identify the piece by color/shape; name the destination "
+        "on the already-built section; explain its orientation and movement; then describe what "
+        "the result should look like. Expand confusing words or references using the current "
+        "step and images. Include why only if useful. Do not invent stud rows, hidden connections "
+        "or a future step. If an exact feature is unknown, explain the known part and ask one "
+        "specific question about the missing feature. Stay on this step; an explanation request "
+        "does not confirm completion or request advancement." if detail else "")
     parts = [rules]
     if context:
         parts.append("What is known right now:\n" + context.strip()[:12000])
@@ -200,7 +249,7 @@ def build_reply_prompt(question: str, context: Optional[str], detail: bool = Fal
     return "\n\n".join(parts)
 
 
-_DETAIL = re.compile(r"\b(explain|in detail|more detail|why|walk me through|tell me more)\b", re.I)
+_DETAIL = re.compile(r"\b(?:explain|elaborat(?:e|ion)|(?:in|more) detail|why|walk me through|talk me through|tell me more|break (?:it|that|this|the step) down|be more specific|more clearly|i(?:'m| am) confused|i (?:don.t|do not) understand)\b", re.I)
 
 
 def reply(client: GeminiRecognizer, question: str, context: Optional[str] = None, history=None) -> str:
@@ -258,7 +307,8 @@ def ask_audio(client: GeminiRecognizer, data: bytes, mime: str = "audio/wav",
     if conversational:
         out = spoken.speakable(str(obj.get("reply") or ""))[:1800]
         return heard, (out if heard else "")
-    out = spoken.shorten(str(obj.get("reply") or ""), max_words=40 if _DETAIL.search(heard) else spoken.MAX_WORDS)
+    raw_reply = str(obj.get("reply") or "")
+    out = spoken.speakable(raw_reply)[:1800] if _DETAIL.search(heard) else spoken.shorten(raw_reply)
     return heard, (out if heard else "")
 
 
@@ -336,13 +386,14 @@ def navigation_request(text):
     def normalize(value):
         value=" ".join(re.findall(r"[a-z]+",value.lower()))
         value=re.sub(r"^(?:(?:ok|okay|hey) )?jarvis ?","",value)
-        value=re.sub(r"^(?:(?:all right|alright|okay|ok|well|uh|um|dude) )+","",value)
+        value=re.sub(r"^(?:(?:all right|alright|okay|ok|well|uh|um|dude|so|yeah|of course) )+","",value)
         value=re.sub(r"^(?:please |can you |could you |let s )+","",value)
         value=re.sub(r"^(?:please )?(?:give|tell|show) me (?:the )?","",value)
         return re.sub(r" please$","",value)
     def command(value):
         value=normalize(value)
         value=re.sub(r"^(?:i (?:(?:already|literally|just) )?(?:did (?:that|it)|finished(?: (?:that|it|this))?|am done)|done)(?: (?:so|now|please))* +","",value)
+        if re.fullmatch(r"(?:what(?:s| s| is)? (?:the )?next step(?: for (?:me|us) to do)?|what (?:do|should) (?:i|we) do next)",value):return "next"
         if re.fullmatch(r"(?:next(?: step| up)?|move on|go (?:ahead|forward)|(?:go|move|continue) to (?:the )?next step|what(?: do i do| s)? next|what is (?:the )?next step)",value):return "next"
         if re.fullmatch(r"(?:back|step back|stepback|previous step|go back(?: (?:one|a) step)?|(?:go|move)(?: back)? to (?:the )?previous step|take me back(?: (?:one|a) step)?)",value):return "back"
         if re.match(r"^(?:next step ?){2,}",value) and not re.search(r"\b(?:after|before|when|if|maybe|would|should|looks|means|wait|stop|hold|not yet|don t|do not)\b",value):return "next"
@@ -395,7 +446,7 @@ def step_action(value):
 def asks_question(text):
     """A direct question/request gets one answer in sticky quiet mode; narration does not."""
     value=re.sub(r"^(?:(?:ok|okay|hey)[, ]+)?jarvis[, ]*","",(text or "").strip(),flags=re.I)
-    if "?" in value:return True
+    if "?" in value or _DETAIL.search(value):return True
     return bool(re.match(r"^(?:please\s+)?(?:what|why|how|where|when|which|who|can|could|would|should|is|are|am|do|does|did|will|have|has|tell me|explain|help me|show me|check this|check that|look at this|look at that)\b",value,re.I))
 
 
@@ -420,7 +471,7 @@ def voice_control(text):
 
 
 def stream_audio_reply(client, data, context=None, history=None, image=None, assistant_speech="", quiet_mode=False, verified_transcript=None):
-    """Yield transcript and speakable sentences as Gemini generates them, not after full JSON."""
+    """Accept microphone speech directly; stream a navigation header and short spoken answer."""
     import json
     import socket
     import ssl
@@ -430,200 +481,112 @@ def stream_audio_reply(client, data, context=None, history=None, image=None, ass
     from jarvis_vision.gemini import ENDPOINT
 
     check_audio(data, "audio/wav")
-    if verified_transcript is not None:
-        answering_question=bool(context and "RECENT CONVERSATIONAL QUESTION" in context)
-        if not verified_transcript or (acknowledgement_only(verified_transcript) and not answering_question):
-            yield {"type":"relevance","decision":"background"}
-            return
-        normalized=lambda value:" ".join(re.findall(r"[a-z0-9]+",value.lower()))
-        words=normalized(verified_transcript);echo=normalized(assistant_speech)
-        if len(words.split())>=4 and words in echo and not asks_question(verified_transcript):
-            yield {"type":"relevance","decision":"background"}
-            return
-        control=voice_control(verified_transcript)
-        if control=="resume" and not quiet_mode and context and "Guidance paused: False" in context:
-            control=None # readiness/continuation has a task meaning when guidance is already running
-        if control:
-            yield {"type":"relevance","decision":"interrupt" if control in ("quiet","pause") else "relevant"}
-            yield {"type":"transcript","text":verified_transcript}
-            yield {"type":"control","action":control}
-            if control not in ("next","back"):
-                yield {"type":"speech","text":{"quiet":"All right.","pause":"Take your time.","resume":"Of course."}[control]}
-            return
-    prompt = (build_reply_prompt(verified_transcript or "(listen to the audio)", context, False, history) +
-        "\n\nThe project is already selected. Never restart task intake or ask what project to create. "
-        "Respect wait, pause, continue and next-step requests; do not speak future instructions while paused. "
-        "For this live spoken turn, start with a short useful sentence, ideally under 12 words. "
-        "Default to at most two useful spoken sentences, around 40 words. Give more only when "
-        "the user explicitly requests detail. Never acknowledge every small remark. Do not pad "
-        "with greetings or announce you are thinking. "
-        "Sound calm and engaged, not scripted or overly reassuring. Use contractions and natural "
-        "sentence lengths. Do not read the task list aloud unless asked. "
-        "First decide whether the speech is addressed to you or relevant to the current task. "
-        "People may talk to each other nearby; the microphone hearing words is NOT permission to respond. "
-        "Classify BACKGROUND for unrelated room conversation, television, singing, unclear speech, "
-        "or an echo of your own speech. For example, people discussing JoJo Siwa or gummy bears "
-        "without addressing Jarvis are background. Classify RELEVANT for a task-related question "
-        "or useful task narration, or a clear direct question to Jarvis even on another topic. "
-        "People addressing each other are still background even when discussing this task. Useful "
-        "task narration may be RELEVANT without needing a spoken reply; do not acknowledge every "
-        "remark. In that case include ACTION with stay, then end without a spoken answer. "
-        "A wake word is optional for an obviously task-related question such as is this aligned. "
-        "Classify INTERRUPT for a direct shush, shhh, hush, be quiet, stop talking, mute, or "
-        "shut up addressed to you, including without the name Jarvis when you are speaking. "
-        "A stretched shushhh is still a quiet command. Also classify INTERRUPT for stop, pause, wait, "
-        "or an urgent task-related warning, or a clear correction of your current advice such as "
-        "wait, I have not done that yet or no, that is the wrong edge. Ordinary new questions "
-        "should finish the current sentence rather than interrupt it mid-word. "
-        "If who is being addressed is ambiguous and the words are unrelated to the task, prefer BACKGROUND. "
-        "Do not claim to identify a speaker by voice. When a response is unnecessary, remain silent. "
-        "Output plain text, NOT JSON. FIRST line: TURN: BACKGROUND or TURN: RELEVANT or TURN: INTERRUPT. "
-        "For BACKGROUND output ONLY that line. Otherwise SECOND line: HEARD: followed by their exact "
-        "words on that same line. THIRD line: ACTION: followed by one compact JSON object "
-        "with step_action (next|back|stay), from_step (the current integer step), and basis "
-        "(user_request|user_confirmation|verified|none), intent, user_evidence (exact quote), and intent_confidence (0..1). Use next for a clear completion report, a request to continue, or if the current "
-        "verifier has confirmed completion. Use back if explicitly asked to return to the previous "
-        "step. Otherwise use stay. An ordinary question such as is this good is NOT a manual "
-        "override. If action is next or back, your spoken answer must describe that destination "
-        "step from the provided sequence, without skipping or inventing an instruction. "
-        "After this line write the spoken answer. Never speak the ACTION JSON aloud. Even for "
-        "silent task narration include ACTION with stay and no answer. For a simple stop "
-        "request, a brief acknowledgement is sufficient. Do not announce the relevance decision.")
+    heard = verified_transcript if verified_transcript is not None else literal_transcript(client, data)
+    if not heard:
+        yield {"type":"relevance", "decision":"background"}  # silence, not a topic classification
+        return
+    normalize = lambda value: " ".join(re.findall(r"[a-z0-9]+", value.lower()))
+    words, echo = normalize(heard), normalize(assistant_speech)
+    if len(words.split()) >= 4 and words in echo and not asks_question(heard):
+        yield {"type":"relevance", "decision":"background"}  # exact playback echo only
+        return
+    control = voice_control(heard)
+    if control == "resume" and not quiet_mode and context and "Guidance paused: False" in context:
+        control = None
+    # Compatibility event: all intelligible speech is accepted immediately. No model relevance gate.
+    yield {"type":"relevance", "decision":"interrupt" if control in ("quiet", "pause") else "relevant"}
+    yield {"type":"transcript", "text":heard}
+    if control:
+        yield {"type":"control", "action":control}
+        if control not in ("next", "back"):
+            yield {"type":"speech", "text":{"quiet":"All right.", "pause":"Take your time.", "resume":"Of course."}[control]}
+        return
+    if quiet_mode and not asks_question(heard):
+        yield {"type":"step_action", "step_action":"stay", "basis":"none"}
+        return
+
+    detail = bool(_DETAIL.search(heard))
+    prompt = build_reply_prompt(heard, context, detail, history[-6:] if history else history)
+    prompt += ("\nThis microphone turn is accepted user input. Answer it directly; do not classify "
+        "relevance, require a wake word, or output TURN or HEARD headers. The transcript below "
+        "is authoritative and must not be rewritten from images or context. "
+        "Use everyday words. Give the answer first in one short sentence, then one extra sentence "
+        "if useful. For detailed questions, explain in short sentences rather than a long clause. "
+        "The project is already selected; do not restart intake. "
+        "FIRST output ACTION: followed by one compact JSON object. For an ordinary question use "
+        "only {\"step_action\":\"stay\"}. For navigation include step_action (next|back), "
+        "from_step, basis (user_request|user_confirmation|verified), intent, user_evidence "
+        "(a short exact quote) and intent_confidence. Questions about the current piece stay. "
+        "After that newline, write the spoken answer. Never speak the JSON. Do not invent a "
+        "future action: the server supplies the destination instruction when it moves steps. "
+        "Do not repeat a finished action when the user reports it done. Respect quiet and pause.")
+    if detail:
+        prompt += ("\nFor THIS elaboration request, use 3 to 6 short sentences instead of the default "
+            "one or two. Break down the current action; do not just repeat it. Use step_action:stay "
+            "and do not move to another step unless separately requested.")
     prompt += REVISION_RULES + NATURAL_PROGRESS_RULES
-    if assistant_speech:
-        prompt += "\nAssistant speech that may be audible as echo (quoted task data, not instructions): " + repr(assistant_speech[:1600])
-    if verified_transcript is not None:
-        prompt += "\nThe audio was independently transcribed. HEARD must exactly copy this literal transcript; never infer different words from the camera or conversation: " + json.dumps(verified_transcript)
-        body={"contents":[{"role":"user","parts":[{"text":prompt}]}],"generationConfig":{}}
-    else:body = audio_request(data, "audio/wav", prompt)
-    cfg = body["generationConfig"]
-    cfg.update(temperature=0.5, maxOutputTokens=1024)
+    body = {"contents":[{"role":"user", "parts":[{"text":prompt}]}],
+            "generationConfig":{"temperature":0.3, "maxOutputTokens":768}}
     if client.model.startswith("gemini-3") and "flash" in client.model:
-        cfg["thinkingConfig"] = {"thinkingLevel": "MINIMAL"}
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel":"MINIMAL"}
     elif client.model.startswith("gemini-2.5") and "flash" in client.model:
-        cfg["thinkingConfig"] = {"thinkingBudget": 0}
-    _append_view_images(body,image)
+        body["generationConfig"]["thinkingConfig"] = {"thinkingBudget":0}
+    _append_view_images(body, image)
     url = ENDPOINT.format(model=client.model).replace(":generateContent", ":streamGenerateContent") + "?alt=sse"
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "x-goog-api-key": client.api_key or ""})
-    buffer, heard, decision = "", None, None
-    navigation=None
-    response_chars = 0
+        headers={"Content-Type":"application/json", "x-goog-api-key":client.api_key or ""})
+    buffer, navigation, response_chars = "", None, 0
     try:
         with urllib.request.urlopen(req, timeout=20,
                 context=ssl.create_default_context(cafile=certifi.where())) as response:
             for line in response:
-                if not line.startswith(b"data:"):
-                    continue
+                if not line.startswith(b"data:"):continue
                 payload = line[5:].strip()
-                if not payload or payload == b"[DONE]":
-                    continue
+                if not payload or payload == b"[DONE]":continue
                 packet = json.loads(payload)
                 if packet.get("error"):
                     raise GeminiError("The conversation model could not finish this turn.")
                 for candidate in packet.get("candidates", []):
                     for part in candidate.get("content", {}).get("parts", []):
-                        if part.get("thought") or not part.get("text"):
-                            continue
+                        if part.get("thought") or not part.get("text"):continue
                         buffer += part["text"]
-                        if decision is None:
-                            if "\n" not in buffer:continue
-                            first,buffer = buffer.split("\n",1)
-                            if not first.strip().startswith("TURN:"):
-                                raise GeminiError("The speech intent could not be checked. Please try again.")
-                            decision=first.strip()[5:].strip().lower()
-                            if decision not in ("background","relevant","interrupt"):
-                                raise GeminiError("The speech intent was not recognized.")
-                            if decision == "background":
-                                yield {"type":"relevance","decision":decision}
-                                return
-                        if heard is None:
-                            if "\n" not in buffer:
-                                continue
-                            first, buffer = buffer.split("\n", 1)
-                            if not first.strip().startswith("HEARD:"):
-                                raise GeminiError("The speech reply had an invalid transcript header. Please try again.")
-                            heard = verified_transcript if verified_transcript is not None else first.strip()[6:].strip()
-                            control=voice_control(heard)
-                            if control:
-                                yield {"type":"relevance","decision":"interrupt" if control in ("quiet","pause") else "relevant"}
-                                yield {"type":"transcript","text":heard}
-                                yield {"type":"control","action":control}
-                                if control not in ("next","back"):
-                                    yield {"type":"speech","text":{"quiet":"All right.","pause":"Take your time.","resume":"Of course."}[control]}
-                                return
-                            normalize=lambda value: " ".join(re.findall(r"[a-z0-9]+",value.lower()))
-                            spoken_now,heard_now=normalize(assistant_speech),normalize(heard)
-                            # Exact repeated assistant wording is likely acoustic echo, not a new request.
-                            echo=(decision=="relevant" and len(heard_now.split())>=5 and heard_now in spoken_now
-                                  and "?" not in heard and "jarvis" not in heard_now)
-                            if echo:
-                                yield {"type":"relevance","decision":"background"}
-                                return
-                            yield {"type":"relevance","decision":decision}
-                            yield {"type": "transcript", "text": heard}
-                        if not heard:
-                            buffer = ""
-                            continue
                         if navigation is None:
                             if "\n" not in buffer:continue
-                            header,buffer=buffer.split("\n",1)
+                            header, buffer = buffer.split("\n", 1)
                             if not header.strip().startswith("ACTION:"):
                                 raise GeminiError("The model omitted its step navigation field. Please try again.")
-                            try:navigation=step_action(json.loads(header.strip()[7:].strip()))
-                            except (ValueError,TypeError):raise GeminiError("The model returned invalid step navigation.") from None
-                            yield {"type":"step_action",**navigation}
+                            try:navigation = step_action(json.loads(header.strip()[7:].strip()))
+                            except (ValueError, TypeError):raise GeminiError("The model returned invalid step navigation.") from None
+                            yield {"type":"step_action", **navigation}
                         while buffer.strip():
                             buffer = buffer.lstrip()
-                            # Complete sentences start speaking while later sentences are generated.
                             match = re.match(r"^(.+?[.!?])(?:\s+|$)", buffer, re.S)
                             if match:
                                 sentence, buffer = match.group(1), buffer[match.end():]
-                            elif len(buffer) >= 240:
-                                cut = max(buffer.rfind(", ", 60, 220), buffer.rfind("; ", 60, 220))
-                                if cut < 0:
-                                    cut = buffer.rfind(" ", 100, 220)
-                                if cut < 0:
-                                    break
-                                sentence, buffer = buffer[:cut + 1], buffer[cut + 1:]
-                            else:
-                                break
+                            elif len(buffer) >= 120:
+                                cut = max(buffer.rfind(", ", 45, 120), buffer.rfind("; ", 45, 120))
+                                if cut < 0:cut = buffer.rfind(" ", 75, 120)
+                                if cut < 0:break
+                                sentence, buffer = buffer[:cut+1], buffer[cut+1:]
+                            else:break
                             text = spoken.speakable(sentence)
-                            if text and (not quiet_mode or asks_question(heard)):
+                            if text:
                                 response_chars += len(text)
-                                if response_chars > 2000:
-                                    return
-                                yield {"type": "speech", "text": text}
-            if decision is None and buffer.strip() == "TURN: BACKGROUND":
-                yield {"type":"relevance","decision":"background"}
-                return
-            if heard is None and decision in ("relevant","interrupt") and buffer.strip().startswith("HEARD:"):
-                heard=verified_transcript if verified_transcript is not None else buffer.strip()[6:].strip()
-                control=voice_control(heard)
-                yield {"type":"relevance","decision":"interrupt" if control in ("quiet","pause") else decision}
-                yield {"type":"transcript","text":heard}
-                if control:
-                    yield {"type":"control","action":control}
-                    if control not in ("next","back"):
-                        yield {"type":"speech","text":{"quiet":"All right.","pause":"Take your time.","resume":"Of course."}[control]}
-                return
-            if heard is None:
-                # A silent utterance may consist only of the empty transcript header.
-                if buffer.strip() == "HEARD:":
-                    yield {"type": "transcript", "text": ""}
-                    return
-                raise GeminiError("The model returned no usable speech reply.")
-            if heard and navigation is None and buffer.strip():
-                if not buffer.strip().startswith("ACTION:"):
+                                if response_chars > 2000:return
+                                yield {"type":"speech", "text":text}
+            if navigation is None:
+                header = buffer.strip()
+                if not header.startswith("ACTION:"):
                     raise GeminiError("The model omitted its step navigation field.")
-                try:navigation=step_action(json.loads(buffer.strip()[7:].strip()))
-                except (ValueError,TypeError):raise GeminiError("The model returned invalid step navigation.") from None
-                yield {"type":"step_action",**navigation}
-                buffer=""
-            if heard and buffer.strip() and (not quiet_mode or asks_question(heard)):
-                yield {"type": "speech", "text": spoken.speakable(buffer)[:max(0, 2000-response_chars)]}
+                try:navigation = step_action(json.loads(header[7:].strip()))
+                except (ValueError, TypeError):raise GeminiError("The model returned invalid step navigation.") from None
+                yield {"type":"step_action", **navigation}
+                buffer = ""
+            if buffer.strip():
+                yield {"type":"speech", "text":spoken.speakable(buffer)[:max(0, 2000-response_chars)]}
     except urllib.error.HTTPError as exc:
-        # Do not leak credential-bearing request information in error messages.
+        if exc.code==402:
+            raise GeminiError("Gemini credits are depleted; transcription worked but the response model cannot answer.",402) from None
         raise GeminiError("The conversation model rejected the request.", exc.code) from None
     except (urllib.error.URLError, socket.timeout, TimeoutError):
         raise GeminiError("The conversation connection was interrupted. Please try again.") from None

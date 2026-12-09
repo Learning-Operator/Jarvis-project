@@ -40,10 +40,5 @@ export function applyGuideEdits(build, edits) {
   return updated;
 }
 export function stepAnnouncement(step) {
-  if (!stepReview(step)) return step.spoken_instruction || step.instruction;
-  const reference=referenceData(step);
-  const issue=reference.review_issues?.[0] || "The attachment point has not been established.";
-  const fallback="Show the two mating faces together so I can resolve this join.";
-  const question=reference.fit_check && !/\b(press|push|snap|squeeze|force|slide)\b/i.test(reference.fit_check) ? reference.fit_check : fallback;
-  return question;
+  return step.spoken_instruction || step.instruction;
 }

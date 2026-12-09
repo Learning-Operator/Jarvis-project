@@ -51,6 +51,8 @@ class GeminiError(RuntimeError):
         if "perday" in text or "per day" in text:
             return ("Gemini's daily limit for this key is used up. It resets around midnight Pacific. "
                     "You can also turn on billing, or set GEMINI_MODEL to a model you have not used today.")
+        if self.status == 402:
+            return "Gemini credits are depleted. Transcription can still work, but this model cannot generate a response."
         if self.status == 503 or "high demand" in text or "overloaded" in text:
             return "Gemini is overloaded right now. Try again in a minute."
         if self.status == 429:
@@ -201,13 +203,15 @@ class GeminiRecognizer:
             body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         return extract_text(self._post(body))
 
-    def complete_with_images(self, prompt, images, temperature=0.3, *, system_instruction=None):
+    def complete_with_images(self, prompt, images, temperature=0.3, *, system_instruction=None, generation_config=None):
         parts = [{"text": prompt}]
         for image, mime in images:
             parts.append({"inline_data": {"mime_type": mime,
                          "data": base64.b64encode(image).decode("ascii")}})
         body = {"contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {"temperature": temperature, "responseMimeType": "application/json"}}
+        if generation_config:
+            body["generationConfig"].update(generation_config)
         if system_instruction:
             body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
         return extract_text(self._post(body))

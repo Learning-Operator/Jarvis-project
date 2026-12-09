@@ -9,6 +9,7 @@ import { captureSize, focusCameraTrack } from "./camera-frame.js";
 import CircuitView from "./CircuitView.jsx";
 import Viewer from "./Viewer.jsx";
 import VoiceBar from "./VoiceBar.jsx";
+import { wantsDetail } from "./voice/requests.js";
 import BoardCalibration from "./BoardCalibration.jsx";
 import { speaker, prefetchSpeech, discardPreparedSpeech } from "./voice/speaker.js";
 import { calibrateBoard } from "./live.js";
@@ -263,7 +264,7 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
         const nextStep = plan.steps[(committed.state?.step || 1) - 1];
         pendingStartRef.current = { id, step:committed.state.step, finished:committed.state.finished,
           text:committed.state.finished ? ((plan.meta?.incomplete_target || ["partial","needs_review"].includes(plan.meta?.guide_status))
-            ? "That covers the available steps." : "Task complete. Nice work.") : (nextStep ? stepAnnouncement(nextStep) : state.completion.speech) };
+            ? "You’ve reached the end of this guide." : "Task complete. Nice work.") : (nextStep ? stepAnnouncement(nextStep) : state.completion.speech) };
 
       }
     } catch(err) {
@@ -597,7 +598,7 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
     const turn = ++conversationTurnRef.current;
     const group = `voice-${turn}`;
     const wasStarted = Boolean(liveRef.current.state?.guidance_started);
-    let accepted = false, detailed = false, spokenCount = 0, spokenChars = 0;
+    let accepted = false, detailed = false, spokenCount = 0, spokenChars = 0, spokenSentences = 0;
     await interruptBarrierRef.current;
     if (signal?.aborted || turn!==conversationTurnRef.current) return null;
     const view = await currentViewBlob();
@@ -627,20 +628,21 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
           setSpeechNote("Paused. Take your time; say “continue” when you’re ready.");
         } else setSpeechNote("");
       }
-      if (packet.type === "progress" && packet.state) absorb({state:packet.state,events:[]});
+      if (packet.type === "progress" && packet.state) absorb({state:packet.state,events:packet.events || []});
       if (packet.type === "plan_revision" && packet.state) {
         absorb({state:packet.state,events:[]});
         setSpeechNote("Guide updated to match your correction.");
       }
       if (packet.type === "transcript") {
-        detailed = /\b(explain|why|detail|walk me through|tell me more)\b/i.test(packet.text);
+        detailed = wantsDetail(packet.text);
         callbacks.onTranscript?.(packet.text);
       }
       if (accepted && packet.type === "speech" && packet.text) {
         callbacks.onReplyStart?.();
         const maxSentences = detailed ? 6 : 2, maxChars = detailed ? 900 : 360;
-        if (speakRef.current && spokenCount < maxSentences && spokenChars+packet.text.length <= maxChars) {
+        if (speakRef.current && spokenSentences < maxSentences && spokenChars+packet.text.length <= maxChars) {
           spokenCount++; spokenChars += packet.text.length;
+          spokenSentences += (packet.text.match(/[.!?](?:\s|$)/g) || []).length;
           prefetchSpeech(packet.text,signal);
           speaker.say(packet.text,{ ttlMs:detailed ? 45000 : 12000, channel:"conversation", group });
         }
@@ -682,6 +684,7 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
 
   const state = live.state || { step:1,total:plan.steps.length,finished:false,guidance_started:false };
   const waitingForStart = !state.guidance_started;
+  const looking = !waitingForStart && !state.paused && !state.finished && (busy === "look" || state.vision_busy);
   const bar = progress(state);
   const capture = state?.capture;
   const current = state ? plan.steps[Math.min(state.step, plan.steps.length) - 1] : null;
@@ -714,7 +717,7 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
             {showOverlay && <div className="lv-prompter" aria-live="polite" aria-atomic="true">
               <div className="lv-prompter-copy">
                 <span className="lv-prompter-step">{waitingForStart ? "READY WHEN YOU ARE" : finished ? "Complete" : `Step ${state.step} / ${state.total}`}</span>
-                <p className="lv-prompter-instruction">{waitingForStart ? "Say “OK Jarvis, let’s start.”" : finished ? "All steps complete. Nicely done." : current?.instruction}</p>
+                <p className="lv-prompter-instruction">{waitingForStart ? "Say “OK Jarvis, let’s start.”" : finished ? (plan.meta?.incomplete_target || ["partial","needs_review"].includes(plan.meta?.guide_status) ? "These draft steps are done." : "All steps complete. Nicely done.") : current?.instruction}</p>
                 {state.completion?.pending && <p className="lv-transition-status">{autoAdvance ? "Verified · announcing the next step" : "Looks ready · say “next step” when you’re ready"}</p>}
                 {!state.completion?.pending && state.completion?.confirmed_views > 0 &&
                   <p className="lv-transition-status">Checking the result again before moving on…</p>}
@@ -739,8 +742,8 @@ export default function LivePanel({ plan: initialPlan, build: initialBuild, visi
             <div className="lv-feed-label"><span className={cameraOn ? "is-live" : ""} />{cameraOn ? "LIVE" : "STANDBY"}</div>
           </div>
           <canvas ref={canvasRef} hidden />
-          <p className={`lv-verdict ${verdict.tone}`} role="status">
-            <span className="tp-light" />{busy === "look" ? "Looking…" : waitingForStart ? "Waiting for your start phrase" : verdict.text}
+          <p className={`lv-verdict ${verdict.tone}`} role="status" aria-busy={Boolean(looking || busy === "say")}>
+            <span className={looking || busy === "say" ? "jarvis-spinner" : "tp-light"} aria-hidden="true" />{busy === "say" ? "Preparing a reply…" : looking ? "Looking at your build…" : waitingForStart ? "Waiting for your start phrase" : verdict.text}
           </p>
           {state.seen && <p className="vp-caption">Jarvis saw: {state.seen}</p>}
           <p className="vp-caption lv-capture-status" role="status">{cameraOn

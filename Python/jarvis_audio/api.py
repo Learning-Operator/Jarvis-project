@@ -130,7 +130,7 @@ def synthesize_speech():
     return send_file(io.BytesIO(data), mimetype="audio/wav", max_age=0)
 
 
-START_PHRASE = __import__("re").compile(r"^(?:(?:ok|okay|hey) )?jarvis (?:(?:lets|let us) )?(?:start|begin|get started)(?: please)?$")
+START_PHRASE = __import__("re").compile(r"^(?:(?:ok|okay|hey|alright|all right|right|um|uh) )*jarvis (?:(?:lets|let us|can we|can you|could we|could you) )?(?:start|begin|get started|start the guide|start guidance)(?: now| please)?$")
 
 
 def standby_transcript(data,task=False,context=""):

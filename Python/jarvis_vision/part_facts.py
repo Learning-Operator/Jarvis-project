@@ -33,14 +33,19 @@ def identity_conflicts(text, rows):
             dimension = re.search(r"\d+x\d+", mention[1])
             if dimension and dimension[0] != dims: continue
             if found == family: continue
-            if any(c == color and d == dims and f == found for c,d,f,_ in known): continue
+            if any(c == color and f == found and (not dimension or d == dimension[0]) for c,d,f,_ in known): continue
             conflicts.append({"source_id":row.get("source_id"), "expected":f"{color} {dims} {family}", "mentioned":mention[0]})
     return conflicts
 
 
-def guard_reply(text, step):
-    if step_needs_review(step) and re.search(r"\b(attach|press|snap|mount|seat|replace|install|perfect|correct|exactly|goes|belongs|must|front nose|not the back)\b", text or "", re.I):
-        return reviewed_step_speech(step)
+def placement_guidance_question(text):
+    """Instructions about the intended position are distinct from judging an existing fit."""
+    return bool(re.search(r"\b(?:where (?:to|do|should|would|can|i)|how (?:do|should|would|can|to)|which (?:plate|row|stud|side|piece|surface)|what (?:do|should|would|can) i do|what do we do|tell me (?:where|how)|elaborate|explain|break (?:it|that|this) down)\b", text or "", re.I))
+
+
+def guard_reply(text, step, question=None):
+    # Review is a verification state, not a blacklist of words the assistant may explain.
+    # Keep concrete inventory contradictions guarded without replacing placement/count answers.
     conflicts = identity_conflicts(text, step_sources(step))
     if not conflicts: return text
     expected = conflicts[0]["expected"]
@@ -55,14 +60,5 @@ def step_needs_review(step):
 
 
 def reviewed_step_speech(step):
-    if step_needs_review(step):
-        try:data=json.loads((step.reference or "").split("\n")[0])
-        except (ValueError,TypeError):data={}
-        issues=data.get("review_issues") or []
-        reason=(str(issues[0]).strip()[:350] if issues else "The attachment point has not been established.")
-        reason=re.sub(r"^Steps?\s+[\d ,and]+[:.]?\s*","",reason,flags=re.I)
-        question=str(data.get("fit_check") or "Show the two mating faces together so I can resolve this join.").strip()
-        if re.search(r"\b(?:press|push|snap|squeeze|force|slide)\b",question,re.I):
-            question="Show the two mating faces together so I can resolve this join."
-        return question
+    """Review status belongs to verification/UI; it must not erase the planned action."""
     return getattr(step, "spoken_instruction", "") or step.instruction

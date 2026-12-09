@@ -1,6 +1,7 @@
 // Mic capture: getUserMedia -> AudioWorklet frames -> 16 kHz WAV per utterance.
 // Two modes: "manual" (you press Start and Done) and "auto" (voice detection ends the clip).
 // Browser-only (not covered by node tests); the pieces it uses (vad.js, wav.js) are.
+import { watchMicrophone } from "./mic-health.js";
 import { Vad, rms } from "./vad.js";
 import { downsample, encodeWav } from "./wav.js";
 
@@ -9,8 +10,8 @@ registerProcessor("pcm-tap",P)`;
 
 export class Recorder {
   // onStart: clip began (use to barge in). onUtterance(blob): finished clip. onLevel(rms): meter.
-  constructor({ onStart, onUtterance, onLevel, onError, onDiscard, isSpeaking, canStart, getThreshold, onGateChange, onCalibrated, mode = "manual" } = {}) {
-    Object.assign(this, { onStart, onUtterance, onLevel, onError, onDiscard, isSpeaking, canStart, getThreshold, onGateChange, onCalibrated, mode });
+  constructor({ onStart, onUtterance, onLevel, onError, onDiscard, isSpeaking, canStart, getThreshold, onGateChange, onCalibrated, onConnectionChange, onDisconnected, mode = "manual" } = {}) {
+    Object.assign(this, { onStart, onUtterance, onLevel, onError, onDiscard, isSpeaking, canStart, getThreshold, onGateChange, onCalibrated, onConnectionChange, onDisconnected, mode });
     this.ctx = null; this.stream = null; this.node = null;
     this.rec = false; this.chunks = []; this.pre = [];
   }
@@ -58,7 +59,11 @@ export class Recorder {
       const frameLen = Math.round(this.ctx.sampleRate * 0.02), vad = new Vad(), PRE = 25;
       this.vad=vad;
       let carry = new Float32Array(0),lastMeter=0;
+      this.lastAudioAt=Date.now();
+      this.stopHealth=watchMicrophone({context:this.ctx,track:this.stream.getAudioTracks()[0],node:this.node,
+        lastAudioAt:()=>this.lastAudioAt,onState:this.onConnectionChange,onDisconnected:this.onDisconnected});
       this.node.port.onmessage = (ev) => {
+        this.lastAudioAt=Date.now();
         const data = ev.data, merged = new Float32Array(carry.length + data.length);
         merged.set(carry); merged.set(data, carry.length);
         let o = 0;
@@ -140,10 +145,13 @@ export class Recorder {
     this.onUtterance?.(encodeWav(downsample(all, this.ctx.sampleRate, 16000), 16000));
   }
 
+  resume() { return this.ctx?.resume(); }
+
   stop() {
+    this.stopHealth?.();this.stopHealth=null;
     this.generation = (this.generation || 0) + 1;
     this.rec = false;this.calibrationUntil=0;this.calibrationSamples=[];
-    this.node?.disconnect(); this.highpass?.disconnect();this.lowpass?.disconnect();this.silent?.disconnect(); this.stream?.getTracks().forEach((t) => t.stop()); this.ctx?.close();
+    this.node?.disconnect(); this.highpass?.disconnect();this.lowpass?.disconnect();this.silent?.disconnect(); this.stream?.getTracks().forEach((t) => t.stop()); if(this.ctx && this.ctx.state!=="closed") void this.ctx.close().catch(()=>{});
     this.ctx = this.stream = this.node = null;
   }
 }

@@ -61,6 +61,12 @@ class VisualGroundingTests(unittest.TestCase):
         self.assertIn('white 1x4 plate',reply)
         self.assertNotIn('uncertain',reply)
         self.assertFalse(identity_conflicts('Seat the white 1x4 plates.',[self.row]))
+    def test_generic_same_color_family_is_not_bound_to_a_different_sized_piece(self):
+        rows=[{"kind":"brick_2x2","attributes":{"color":"gray"},"source_id":"small"},
+              {"kind":"plate_2x4","attributes":{"color":"gray"},"source_id":"large"}]
+        self.assertFalse(identity_conflicts("The gray plate sits here.",rows))
+        self.assertTrue(identity_conflicts("Use a gray 2x2 plate.",[rows[0]]))
+
     def test_draft_with_invented_piece_family_is_rejected(self):
         inventory=[self.row,{'source_id':'item_2','kind':'lego_assembly','attributes':{},'count':1}]
         draft={'steps':[{'instruction':'Attach white 1x4 smooth tiles.','expected_result':'The white tiles are seated.',

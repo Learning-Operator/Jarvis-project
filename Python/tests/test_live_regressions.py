@@ -170,8 +170,31 @@ class LiteralAudioTests(unittest.TestCase):
     def test_silence_never_reaches_transcription_model(self):
         client=mock.Mock()
         self.assertEqual(speech.literal_transcript(client,self.wav()),'');client._post.assert_not_called()
+    def test_recognized_words_survive_a_response_provider_failure(self):
+        from jarvis_loop import api
+        from jarvis_vision.gemini import GeminiError
+        from flask import Flask
+        from pathlib import Path
+        plan=load_plan(str(Path(__file__).resolve().parents[1]/"examples/instructions/paper_airplane.json"))
+        with mock.patch.object(api,"background_judging",False):session=api.Session(plan,None,None,None)
+        session.engine.start(0)
+        app=Flask(__name__);app.register_blueprint(api.loop_bp)
+        words="Can you check the paper?"
+        def failed_reply(*args,**kwargs):
+            yield {"type":"relevance","decision":"relevant"}
+            yield {"type":"transcript","text":words}
+            raise GeminiError("credits depleted",402)
+        with mock.patch.dict(api._sessions,{session.id:session},clear=True), mock.patch.dict("os.environ",{"GEMINI_API_KEY":"test"}), \
+             mock.patch.object(speech,"literal_transcript",return_value=words),mock.patch.object(speech,"stream_audio_reply",side_effect=failed_reply):
+            response=app.test_client().post(f"/api/loop/sessions/{session.id}/audio?stream=1",data={"audio":(io.BytesIO(self.wav(.1)),"speech.wav"),"turn":"1"})
+            packets=[json.loads(line) for line in response.data.decode().splitlines()]
+        progress=[p for p in packets if p["type"]=="progress"]
+        self.assertTrue(any(event.get("kind")=="user" and event.get("text")==words for packet in progress for event in packet["events"]))
+        self.assertEqual(sum(role=="user" and text==words for role,text in session.engine.history),1)
+        self.assertTrue(any(p["type"]=="error" and "credits" in p["error"] for p in packets))
+
     def test_verified_transcript_cannot_be_replaced_by_reply_model(self):
-        text='TURN: RELEVANT\nHEARD: invented words\nACTION: {"step_action":"stay","from_step":1,"basis":"none"}\nThe crease is visible.'
+        text='ACTION: {"step_action":"stay"}\nThe crease is visible.'
         response=('data: '+json.dumps({'candidates':[{'content':{'parts':[{'text':text}]}}]})+'\n\n').encode()
         with mock.patch('urllib.request.urlopen',return_value=io.BytesIO(response)) as request:
             packets=list(speech.stream_audio_reply(GeminiRecognizer(api_key='test'),self.wav(.1),image=(b'photo','image/jpeg'),verified_transcript='Is this aligned?'))
@@ -179,7 +202,21 @@ class LiteralAudioTests(unittest.TestCase):
         body=json.loads(request.call_args.args[0].data)
         inline=[p['inline_data']['mime_type'] for p in body['contents'][0]['parts'] if 'inline_data' in p]
         self.assertEqual(inline,['image/jpeg'])
-    def test_acknowledgements_do_not_generate_answers_or_fake_turns(self):
+    def test_microphone_input_is_accepted_without_model_relevance_screening(self):
+        text = 'ACTION: {"step_action":"stay"}\nOkay.'
+        response = ('data: '+json.dumps({'candidates':[{'content':{'parts':[{'text':text}]}}]})+'\n\n').encode()
+        with mock.patch('urllib.request.urlopen', return_value=io.BytesIO(response)) as request:
+            source = speech.stream_audio_reply(GeminiRecognizer(api_key='test'),self.wav(.1),verified_transcript='yeah')
+            self.assertEqual(next(source), {'type':'relevance','decision':'relevant'})
+            self.assertEqual(next(source), {'type':'transcript','text':'yeah'})
+            request.assert_not_called()  # Accepted before the response model is called.
+            self.assertTrue(any(packet['type']=='speech' for packet in source))
+        prompt=json.loads(request.call_args.args[0].data)['contents'][0]['parts'][0]['text']
+        self.assertNotIn('Classify BACKGROUND',prompt)
+        self.assertNotIn('FIRST line: TURN:',prompt)
+
+    def test_shush_works_without_model_screening(self):
         with mock.patch('urllib.request.urlopen') as request:
-            packets=list(speech.stream_audio_reply(GeminiRecognizer(api_key='test'),self.wav(.1),verified_transcript='yeah'))
-        self.assertEqual(packets,[{'type':'relevance','decision':'background'}]);request.assert_not_called()
+            packets=list(speech.stream_audio_reply(GeminiRecognizer(api_key='test'),self.wav(.1),verified_transcript='shush'))
+        self.assertTrue(any(packet.get('action')=='quiet' for packet in packets))
+        request.assert_not_called()

@@ -28,23 +28,35 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
   const capturedSpeech = useRef("");
   const onAudioRef=useRef(onAudio);
   onAudioRef.current=onAudio;
+  const listeningRef=useRef(onListeningChange);listeningRef.current=onListeningChange;
+  const enabledRef=useRef(enabled);enabledRef.current=enabled;
+  const startRef=useRef(null);
+  const reconnectTimer=useRef(null);
+  const openingRef=useRef(false);
+  const manualStop=useRef(false);
+  const reconnectAttempts=useRef(0);
+  const [interrupted,setInterrupted]=useState(false);
   const onSpeechStartRef=useRef(onSpeechStart);
   onSpeechStartRef.current=onSpeechStart;
 
   useEffect(() => () => {
     active.current = false;
+    clearTimeout(reconnectTimer.current);
     queued.current = [];
     recorder.current?.stop();
     recorder.current = null;
     inFlight.current.forEach((controller) => controller.abort());
-    onListeningChange?.(false);
-  }, [onListeningChange]);
+    listeningRef.current?.(false);
+  }, []);
 
   useEffect(() => {
-    if (autoStart && enabled && !active.current) void startTalking();
+    if (autoStart && enabled && !active.current && !manualStop.current) void startTalking();
   }, [autoStart,enabled]);
 
   function stopMic() {
+    manualStop.current=true;
+    clearTimeout(reconnectTimer.current);reconnectAttempts.current=0;openingRef.current=false;
+    setInterrupted(false);
     active.current = false;
     recording.current = false;
     queued.current = [];
@@ -55,7 +67,7 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
     foreground.current.clear();
     request.current = null;
     speaker.bargeIn(); // this is an explicit button press, not incidental room speech
-    onListeningChange?.(false);
+    listeningRef.current?.(false);
     setPhase("idle");
     setCalibrating(false);
     setStatus("");
@@ -70,7 +82,7 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
         inFlight.current.add(controller);
         request.current = controller;
         if (!recording.current) setPhase("thinking");
-        setStatus("Checking whether that was for Jarvis…");
+        setStatus("Transcribing…");
         try {
           let answer;
           if (onAudioRef.current) {
@@ -83,12 +95,12 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
                   foreground.current.add(controller);
                   for (const other of inFlight.current) if (other !== controller) other.abort();
                 }
-                onListeningChange?.(recording.current || foreground.current.size > 0);
+                listeningRef.current?.(recording.current || foreground.current.size > 0);
                 if (decision === "background") setStatus("Listening…");
                 else setStatus(speaker.speaking ? "Considering your latest question…" : "Preparing a reply…");
               },
-              onTranscript: (text) => { if (!controller.signal.aborted) setHeard(text); },
-              onReplyStart: () => { if (!controller.signal.aborted) setStatus(speaker.speaking ? "Replying…" : "Replying…"); },
+              onTranscript: (text) => { if (!controller.signal.aborted) { setHeard(text); setStatus("Preparing a reply…"); } },
+              onReplyStart: () => { if (!controller.signal.aborted && !recording.current) { setPhase("replying"); setStatus("Preparing speech…"); } },
             });
           } else {
             sid.current ||= crypto.randomUUID();
@@ -106,10 +118,10 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
         } finally {
           inFlight.current.delete(controller);
           foreground.current.delete(controller);
-          if (active.current) onListeningChange?.(recording.current || foreground.current.size > 0);
+          if (active.current) listeningRef.current?.(recording.current || foreground.current.size > 0);
           if (request.current === controller) request.current = null;
           if (active.current && inFlight.current.size === 0) {
-            onListeningChange?.(recording.current);
+            listeningRef.current?.(recording.current);
             setPhase(recording.current ? "recording" : handsFree ? "listening" : "idle");
           }
           if (active.current && queued.current.length) void drain();
@@ -119,14 +131,20 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
 
   function ask(blob) {
     if (!active.current) return;
+    reconnectAttempts.current=0;
     recording.current = false;
     // Bound unscreened room audio rather than letting old chatter build an unbounded backlog.
     queued.current = [{ blob, assistantSpeech:capturedSpeech.current }];
     void drain();
   }
 
-  async function startTalking() {
-    if (!enabled || phase === "opening") return;
+  async function startTalking(recovering=false) {
+    recovering=recovering===true;
+    if(recovering && manualStop.current)return;
+    if (!enabledRef.current || openingRef.current) return;
+    openingRef.current=true;
+    if(!recovering){reconnectAttempts.current=0;manualStop.current=false;}
+    setInterrupted(false);
     setPhase("opening");
     setStatus("Opening microphone…");
     active.current = true;
@@ -137,7 +155,25 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
         onGateChange:setGate,
         onCalibrated:() => {setCalibrating(false);setStatus("Room noise measured. Listening for your voice…");},
         isSpeaking:() => speaker.speaking, canStart:() => active.current,
-        onError:(message) => { setStatus(message); setPhase("idle"); onListeningChange?.(false); },
+        onError:(message) => { active.current=false;openingRef.current=false;setStatus(message);setPhase("idle");listeningRef.current?.(false); },
+        onConnectionChange:(state)=>{
+          if(!active.current)return;
+          const paused=state!=="running";setInterrupted(paused);
+          if(paused)setStatus("Microphone interrupted · resuming…");
+          else if(!recording.current && !request.current)setStatus("Listening…");
+        },
+        onDisconnected:(message)=>{
+          if(!active.current)return;
+          recording.current=false;active.current=false;
+          queued.current=[];inFlight.current.forEach((controller)=>controller.abort());
+          foreground.current.clear();
+          recorder.current?.stop();recorder.current=null;listeningRef.current?.(false);
+          openingRef.current=false;setInterrupted(true);
+          if(reconnectAttempts.current<2 && enabledRef.current) {
+            reconnectAttempts.current++;setStatus("Microphone disconnected · reconnecting…");setPhase("opening");
+            reconnectTimer.current=setTimeout(()=>void startRef.current?.(true),400);
+          } else {setPhase("idle");setStatus(`${message} Press Microphone on to reconnect.`);}
+        },
         onStart:() => {
           recording.current = true;
           capturedSpeech.current = (speaker.current?.text ||
@@ -148,13 +184,13 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
           inFlight.current.forEach((controller) => controller.abort());
           foreground.current.clear();
           onSpeechStartRef.current?.();
-          onListeningChange?.(true);
+          listeningRef.current?.(true);
           setPhase("recording");
           setStatus("Listening…");
         },
         onDiscard:() => {
           recording.current = false;
-          onListeningChange?.(recording.current || foreground.current.size > 0);
+          listeningRef.current?.(recording.current || foreground.current.size > 0);
           setPhase(request.current ? "thinking" : handsFree ? "listening" : "idle");
           setStatus("Listening…");
         },
@@ -162,22 +198,27 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
       });
       recorder.current = mic;
       if (!(await mic.start()) || !active.current) {
+        openingRef.current=false;active.current=false;
         mic.stop();
         if (recorder.current === mic) { recorder.current = null; setPhase("idle"); }
         else if (!active.current) setPhase("idle");
         return;
       }
     }
-    setStatus(handsFree ? "Listening. Jarvis filters background conversation." : "Listening…");
+    openingRef.current=false;
+    setStatus(handsFree ? "Listening. Speak to Jarvis." : "Listening…");
     if (handsFree) setPhase("listening");
     else recorder.current.begin();
   }
+
+  startRef.current=startTalking;
 
   return (
     <div className="voicebar" role="group" aria-label="Voice">
       {phase === "idle" && <button type="button" disabled={!enabled} onClick={startTalking}>{handsFree ? "Microphone on" : "Start talking"}</button>}
       {phase === "recording" && !handsFree && <button type="button" onClick={() => recorder.current?.finish()}>Done talking</button>}
       {phase !== "idle" && <button type="button" onClick={stopMic}>Stop microphone</button>}
+      {interrupted && phase!=="idle" && <button type="button" onClick={()=>recorder.current?.resume()?.catch(()=>setStatus("Press Stop microphone, then Microphone on to reconnect."))}>Resume microphone</button>}
       {phase !== "idle" && <span className={`voice-gate-meter ${gate.open ? "is-open" : ""}`} role="meter" aria-label="Microphone level and activation threshold" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter(level))}>
         <i style={{width:`${meter(level)}%`}} /><b style={{left:`${meter(gate.threshold)}%`}} />
       </span>}
@@ -189,7 +230,11 @@ export default function VoiceBar({ context = "", onAudio, onListeningChange, onS
       <button type="button" disabled={!active.current || phase==="recording" || calibrating} onClick={() => {
         if (recorder.current?.calibrateNoise()) {speaker.bargeIn();setCalibrating(true);setStatus("Measuring room noise · stay quiet for a moment…");}
       }}>{calibrating ? "Measuring…" : "Measure room noise"}</button>
-      <span aria-live="polite">{status || (heard ? `“${heard}”` : "")}</span>
+      {heard && <span className="voice-heard">Heard: “{heard}”</span>}
+      <span className="jarvis-activity" role="status" aria-live="polite" aria-busy={["opening","thinking","replying"].includes(phase)}>
+        {["opening","thinking","replying"].includes(phase) && <i className="jarvis-spinner" aria-hidden="true" />}
+        {status || (heard ? `“${heard}”` : "")}
+      </span>
     </div>
   );
 }

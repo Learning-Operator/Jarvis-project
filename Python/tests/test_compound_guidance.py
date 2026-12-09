@@ -33,6 +33,13 @@ class CompoundGuidanceTests(unittest.TestCase):
         converse.assert_not_called()
         self.assertTrue(any(event.get("kind")=="user" for event in result.json["events"]))
 
+    def test_natural_next_instruction_questions_are_navigation(self):
+        for words in ("What's the next step?", "What's the next step for me to do?", "Okay, so what do I do next?", "All right, what's next?", "What should we do next?"):
+            self.assertEqual(navigation_request(words),"next",words)
+            self.assertEqual(voice_control(words),"next",words)
+        for words in ("What does the next step look like?", "What is next step if I fail?", "Don't tell me the next step yet"):
+            self.assertIsNone(navigation_request(words),words)
+
     def test_negation_and_preview_questions_do_not_advance(self):
         for words in ("Don't go to the next step.","Next step, wait, not yet.","What does the next step look like?","I didn't say next step","He said next step","Next step after I finish"):
             self.assertIsNone(navigation_request(words),words)
@@ -53,7 +60,15 @@ class CompoundGuidanceTests(unittest.TestCase):
         sentinel=object();self.s.pipeline.pending_completion=sentinel
         self.assertTrue(note_dispute(self.s,"I placed it in"))
         self.assertIs(self.s.pipeline.pending_completion,sentinel)
-        self.assertIn("mating seam",guard_disputed_reply(self.s,"Lower the arch onto the rim."))
+        self.assertEqual(guard_disputed_reply(self.s,"Lower the arch onto the rim."),"Lower the arch onto the rim.")
+
+    def test_placement_question_is_answered_without_seam_loop(self):
+        self.s.pipeline.disputed_step = self.s.pipeline.step
+        words = "Place the brown base on the white plate beside the blue plate."
+        self.assertEqual(guard_disputed_reply(self.s, words,
+            question="Which plate do I stick it on, the blue plate or the white plate?"), words)
+        self.assertIn("mating seam", guard_disputed_reply(self.s,
+            "You attached it backwards. Detach it.", question="Which plate do I use?"))
 
     def test_explicit_role_correction_overrides_old_name_and_is_retained(self):
         self.assertTrue(note_role_correction(self.s,"No, it goes on the back."))

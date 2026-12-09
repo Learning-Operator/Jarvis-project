@@ -107,10 +107,11 @@ def guard_placement_reply(session,text):
     """Conversational speech must obey the same contact evidence as automatic corrections."""
     connection=connection_for(session.plan,session.pipeline.step)
     if not connection or not session.plan.meta.get("visual_context"):return text
-    physical=re.search(r"\b(?:gap|space|rails?|sections?|modules?|pieces?|connected|attached|joined|snapped|seated|engaged|mounted|secured|latched|slotted|inserted|aligned|flush)\b",text or "",re.I)
-    negative=re.search(r"\b(?:still|not|aren.t|isn.t|haven.t|hasn.t|rather than|apart|separated)\b",text or "",re.I)
+    # Guard claims about the ACTUAL joint, not instructions about a desired location.
+    # "Put it beside the blue piece, not on top" is not a claim that an existing joint is wrong.
+    negative_contact=re.search(r"\b(?:not|aren.t|isn.t|haven.t|hasn.t)\s+(?:(?:fully|properly|yet|been)\s+)*(?:connected|attached|joined|snapped|seated|engaged|mounted|secured|latched|slotted|inserted|aligned|flush)\b|\b(?:gap|still separated|still apart)\b",text or "",re.I)
     undo=re.search(r"\b(?:backwards|upside down|wrong (?:piece|assembly|section)|detach|unsnap)\b",text or "",re.I)
-    false_fit=undo or (physical and negative)
+    false_fit=undo or negative_contact
     if not false_fit:return text
     result=session.pipeline.last_judgement
     observation=getattr(result,"placement_observation",{}) if result and result.step==session.pipeline.step else {}

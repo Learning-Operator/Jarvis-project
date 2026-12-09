@@ -33,7 +33,8 @@ class PhotoPlanningTests(unittest.TestCase):
         def transport(url, headers, body):
             self.requests.append(body)
             prompt = body["contents"][0]["parts"][0]["text"]
-            if prompt.startswith("ASSEMBLY ANALYSIS"): reply = self.analysis
+            if prompt.startswith("ASSEMBLY COMBINED"): reply = {"analysis":self.analysis,"guide":self.guide}
+            elif prompt.startswith("ASSEMBLY ANALYSIS"): reply = self.analysis
             elif prompt.startswith("ASSEMBLY DESIGN"): reply = self.guide
             elif prompt.startswith("ASSEMBLY CONNECTION REVIEW"): reply = self.audit
             else: reply = {"designs": self.drafts}
@@ -111,7 +112,7 @@ class PhotoPlanningTests(unittest.TestCase):
         self.assertEqual(result.options[0]["scope"], "original_partial")
         self.assertEqual(result.options[0]["build"]["meta"]["guide_status"], "partial")
 
-    def test_rejected_connection_returns_a_flagged_guide_without_an_extra_model_loop(self):
+    def test_rejected_connection_is_repaired_and_reviewed_before_publication(self):
         audit_count = [0]
         def transport(url, headers, body):
             self.requests.append(body)
@@ -119,6 +120,7 @@ class PhotoPlanningTests(unittest.TestCase):
             if prompt.startswith("ASSEMBLY CONNECTION REVIEW"):
                 audit_count[0] += 1
                 reply = {"accepted": audit_count[0] > 1, "issues": ["Follow only the shown joining action."]}
+            elif prompt.startswith("ASSEMBLY COMBINED"): reply = {"analysis":self.analysis,"guide":self.guide}
             elif prompt.startswith("ASSEMBLY ANALYSIS"): reply = self.analysis
             elif prompt.startswith("ASSEMBLY DESIGN"): reply = self.guide
             else: reply = {"designs": self.drafts}
@@ -126,10 +128,10 @@ class PhotoPlanningTests(unittest.TestCase):
         self.model = GeminiRecognizer(api_key="test", transport=transport)
         result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
         self.assertEqual(len(result.options), 1)
-        self.assertEqual(audit_count[0], 1)
-        self.assertEqual(result.options[0]["scope"], "reviewable_draft")
+        self.assertEqual(audit_count[0], 2)
+        self.assertEqual(result.options[0]["scope"], "original_guide")
         prompts = [body["contents"][0]["parts"][0]["text"] for body in self.requests]
-        self.assertFalse(any("REPAIR THIS ORIGINAL GUIDE" in prompt for prompt in prompts))
+        self.assertTrue(any("REPAIR THIS ORIGINAL GUIDE" in prompt for prompt in prompts))
 
     def test_original_guide_can_state_uncertainty_without_disappearing(self):
         self.audit = {"accepted": False, "blocking_issues": [], "uncertainties": ["The hidden connector fit must be checked."]}
@@ -170,6 +172,78 @@ class PhotoPlanningTests(unittest.TestCase):
         result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
         self.assertEqual(len(result.options),1)
         self.assertEqual(result.options[0]["scope"],"reviewable_draft")
+
+    def test_later_invalid_step_keeps_only_valid_opening_for_review(self):
+        self.guide["steps"].append({**self.guide["steps"][1],
+            "instruction": "Attach another blue trim piece.",
+            "introduces": [{"source_id": "item_2", "count": 1}]})
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        self.assertEqual(len(result.options), 1)
+        option = result.options[0]
+        self.assertEqual(len(option["build"]["steps"]), 2)
+        self.assertEqual(option["scope"], "reviewable_draft")
+        self.assertTrue(option["build"]["meta"]["review_pending"])
+        self.assertEqual(option["parts"], 3)
+
+    def test_invalid_first_join_cannot_be_skipped_to_salvage_later_actions(self):
+        import copy
+        valid = copy.deepcopy(self.guide["steps"][1])
+        self.guide["steps"][1]["connection"]["moving_source_id"] = "missing_part"
+        self.guide["steps"].append(valid)
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        self.assertFalse(result.options)
+
+    def test_photo_stages_do_not_receive_idea_generator_output_contract(self):
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        self.assertTrue(result.options)
+        for body in self.requests:
+            system = body["systemInstruction"]["parts"][0]["text"]
+            self.assertIn("photo-grounded assembly planner", system)
+            self.assertNotIn('{"designs": []}', system)
+
+    def test_check_only_steps_cannot_be_disguised_as_setup_or_assembly(self):
+        from jarvis_vision.photo_guide import build_guide
+        inventory = [{"source_id": f"item_{i}", "kind": item.kind,
+                      "attributes": item.attributes, "count": item.count}
+                     for i, item in enumerate(self.items, 1)]
+        import copy
+        for action in ("setup", "assembly"):
+            for instruction in ("Check that the studs engage.", "Ensure the cap sits flush.",
+                                "Now verify the joined pieces.", "Confirm the plates are attached."):
+                draft = copy.deepcopy(self.guide)
+                draft["steps"][1].update(action_type=action, instruction=instruction)
+                with self.assertRaisesRegex(ValueError, "must assemble, not inspect"):
+                    build_guide(draft, inventory)
+
+    def test_all_parts_mentioned_does_not_mean_reference_is_complete(self):
+        self.audit = {"accepted": True, "blocking_issues": [], "target_complete": False,
+                      "unresolved_placements": ["The assembled green module still needs placement on the base."]}
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        option = result.options[0]
+        self.assertEqual(option["parts"], 3)
+        self.assertEqual(option["build"]["meta"]["unassigned_parts"], [])
+        self.assertTrue(option["build"]["meta"]["incomplete_target"])
+        self.assertEqual(option["scope"], "original_partial")
+        self.assertTrue(option["build"]["meta"]["unresolved_placements"])
+
+    def test_unused_spare_does_not_make_a_complete_reference_partial(self):
+        self.items.append(InventoryItem("lego_assembly", {"color": "gray"}, 1, .9))
+        self.audit = {"accepted": True, "blocking_issues": [], "target_complete": True,
+                      "unresolved_placements": []}
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        self.assertEqual(result.options[0]["scope"], "original_guide")
+        self.assertFalse(result.options[0]["build"]["meta"]["incomplete_target"])
+
+    def test_successful_reference_plan_needs_only_two_model_requests(self):
+        result = propose_designs(self.items, self.model, images=[(self.photo, "image/png")]*2)
+        self.assertTrue(result.options)
+        self.assertEqual(len(self.requests), 2)
+        prompts = [body["contents"][0]["parts"][0]["text"] for body in self.requests]
+        self.assertTrue(prompts[0].startswith("ASSEMBLY COMBINED"))
+        self.assertTrue(prompts[1].startswith("ASSEMBLY CONNECTION REVIEW"))
+        for body in self.requests:
+            self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel":"LOW"})
+        self.assertEqual(self.model.retries, 4)  # Planning does not alter shared scan settings.
 
     def test_invalid_upload_and_invalid_json_return_400(self):
         app = Flask(__name__)

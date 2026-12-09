@@ -72,6 +72,14 @@ class PlacementEvidenceTests(unittest.TestCase):
         self.assertEqual(guard_placement_reply(session,"There is still a gap."),"")
         self.assertEqual(guard_placement_reply(session,"The round tile identifies the front module."),"The round tile identifies the front module.")
 
+    def test_negative_destination_is_not_mistaken_for_a_failed_existing_joint(self):
+        from jarvis_loop.placement_evidence import guard_placement_reply
+        step=SimpleNamespace(reference=json.dumps({"uses":self.rows,"connection":{"moving_source_id":"a","anchor_source_id":"b"}}))
+        session=SimpleNamespace(plan=SimpleNamespace(steps=[step],meta={"visual_context":[{"id":"photo"}]}),
+            pipeline=SimpleNamespace(step=1,last_judgement=None,collector=None),latest_frame=None,conversation_turn=1)
+        text="Attach it beside the blue piece, not on top of that piece."
+        self.assertEqual(guard_placement_reply(session,text),text)
+
     def test_reversed_pair_order_preserves_contact_and_inverts_depth(self):
         joint=self.observation["joint"]
         joint.update(a="b",b="a",a_surface="white plate studs",b_surface="gray rail underside",depth_relation="a_below_b")
